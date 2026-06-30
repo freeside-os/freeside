@@ -57,12 +57,18 @@ See the [Installer Specification](file:///home/dq/Code/freeside/installer.md) (F
 ## Development
 
 ```bash
-# Install in editable mode with test dependencies
-pip install -e ".[test]"
+# Install all deps (project + test group) into managed .venv
+uv sync --group test
 
 # Run unit tests
-pytest tests/unit/ -v
+uv run pytest tests/unit/ -v
+
+# Run a single test file
+uv run pytest tests/unit/test_models.py -v
 
 # Run all tests
-pytest -v
+uv run pytest -v
+
+# Launch the installer CLI directly (bypass env guard for testing)
+FREESIDE_INSTALLER_UNSAFE=1 uv run freeside-install --plan-only
 ```
