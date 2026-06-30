@@ -1,0 +1,1 @@
+"""Freeside installer TUI package."""

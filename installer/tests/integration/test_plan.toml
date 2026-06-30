@@ -1,0 +1,27 @@
+# FREESIDE SYSTEM CONSTRUCT DEPLOYMENT BLUEPRINT
+# Predefined test plan for automated QEMU integration tests
+
+[storage]
+efi_partition = "/dev/vda1"
+format_efi = true
+root_partition = "/dev/vda2"
+dedicated_home_partition = ""
+create_btrfs_home_subvolume = true
+
+[crypto]
+tpm2_enroll = false
+
+[identity]
+hostname = "testnode"
+profile = "desktop"
+
+[user]
+username = "testcowboy"
+password_hash = "$6$rounds=656000$testsalt$testhash"
+home_dir = "/home/testcowboy"
+shell = "/bin/fish"
+
+[localization]
+timezone = "America/New_York"
+keymap = "us"
+locale = "en_US.UTF-8"
