@@ -31,6 +31,7 @@ REPOS=(
     "git@github.com:freeside-os/docs.git"
     "git@github.com:freeside-os/wintermute.git"
     "git@github.com:freeside-os/.github.git"
+    "git@github.com:freeside-os/installer.git"
 )
 
 for repo in "${REPOS[@]}"; do

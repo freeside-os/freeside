@@ -2,7 +2,7 @@
 set dotenv-load := false
 set working-directory := ".."
 
-git_repos := "bootstrap packages straylight docs .github wintermute"
+git_repos := "bootstrap packages straylight docs .github wintermute installer"
 
 # List git status of all configured repositories
 status:
