@@ -8,6 +8,7 @@ build:
     RUSTFLAGS="-L $(pwd)/straylight/lib" cargo test --manifest-path straylight/Cargo.toml -- --test-threads=1
     RUSTFLAGS="-L $(pwd)/straylight/lib" cargo build --manifest-path straylight/Cargo.toml --release
     mkdir -p build
+    sudo chown "$(id -u):$(id -g)" build
     rm -f build/straylight
     cp straylight/target/release/straylight build/straylight
     @echo "=== Build Completed! Binary ready at build/straylight ==="

@@ -42,9 +42,7 @@ freeside/ (Local Workspace - Not in Git)
     ```
 
 ### Documentation & Reference Links
-*   **Markdown Links:** When creating links to files or classes in your documentation edits or chat messages, always use absolute markdown links with the `file://` scheme:
-    *   *Correct:* `[zlib](file:///home/dq/Code/freeside/packages/zlib/package.manifest)`
-    *   *Incorrect:* `[zlib](packages/zlib/package.manifest)`
+*   **Markdown Links:** Do NOT use absolute markdown links or the `file://` scheme in either documentation files or chat replies (see Section 6 for details). Always use relative markdown links (e.g. `[zlib](packages/zlib/package.manifest)`) or plain text.
 *   **Documentation Structure:** Do not add documentation arbitrarily. Respect the modular structure under `docs/`:
     *   `docs/specifications/` for architectural blueprints and designs.
     *   `docs/guides/` for workflows and tutorials.
@@ -69,21 +67,25 @@ To compile the system locally:
     sudo -E build/straylight build --pkg <package-name>
     ```
 
+*   **Documentation Reference:** For details on compiling the stateless system and generating/booting live ISO images, refer to the [Live Image Build & Boot Guide](docs/guides/live_image_build.md).
+
 ### Package Creation & Maintenance (Wintermute)
-*   **Use Wintermute:** Do not manually convert or modify package recipes from scratch. Always use the **Wintermute** packaging agent ([wintermute](file:///home/dq/Code/freeside/wintermute)) for:
+*   **Use Wintermute:** Do not manually convert or modify package recipes from scratch. Always use the **Wintermute** packaging agent ([wintermute](wintermute)) for:
     *   **Creating:** Building a new package recipe and justfile from scratch via web-scaffolding search (`create`).
     *   **Fixing:** Diagnosing, patching, and correcting sandbox compile issues on broken package builds (`fix`).
     *   **Importing:** Converting and staging new package recipes from Arch Linux GitLab (`import`).
     *   **Upgrading:** Upstream version bumps, updating source archive hashes, and rebuilding packages (`upgrade`).
     *   **CI Review:** Enforcing UsrMerge guidelines, permissions compliance, and resolving workspace dependencies (`review`).
     *   **Security Audits:** Scanning packages against live CVE feeds (OSV) and executing automated upgrades (`security_audit`).
-*   **Documentation Reference:** Refer to the comprehensive [Wintermute Packaging Agent Guide](file:///home/dq/Code/freeside/docs/guides/wintermute.md) for detailed execution flows and command examples.
+*   **Documentation Reference:** Refer to the comprehensive [Wintermute Packaging Agent Guide](docs/guides/wintermute.md) for detailed execution flows and command examples.
 
 ---
 
 ## 4. Packaging System Conventions (CRITICAL)
 
 When creating or modifying package recipes under the `packages/` repository:
+
+*   **Documentation Reference:** For a detailed reference on how to structure package manifests, write build recipes, and manage local files, refer to the [Package Packaging Guide](docs/guides/packaging_guide.md).
 
 ### Environment Variable Metadata Injection
 *   **Do not hardcode versions or package names in build targets.** The compilation orchestrator (`straylight`) automatically exports the following metadata variables to the package shell environment when running targets:
@@ -121,4 +123,12 @@ When the user asks a question, the agent must adhere strictly to the following r
 *   **Avoid Rogue Actions:** If the user asks a question, do not perform unsolicited codebase modifications or run commands (such as builds or compiles) unless explicitly requested or strictly necessary to verify the answer. Focus on answering the question directly.
 *   **Provide Grounded, Accurate Answers:** Do not provide speculative, hallucinated, or guess-based answers. Answers must be factual and grounded in the codebase, documentation, or verified external sources.
 *   **Search and Verify First:** If the answer is not immediately known, use codebase search tools or web search (`search_web`) to verify the facts. If the information can be found via a web search, search for it rather than guessing.
+
+---
+
+## 6. Communication Style Override
+
+To ensure compatibility and readability across all systems and prevent environment-specific absolute paths from polluting chat logs and documents:
+*   **No absolute file:// links:** Do NOT use the `file://` scheme or absolute directory paths (e.g. `/home/dq/...`) in chat messages or documentation files.
+*   **Relative links only:** Refer to files, paths, and components using relative markdown links (e.g. `[filename](packages/zlib/package.manifest)`) or plain text.
 

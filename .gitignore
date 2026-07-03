@@ -5,6 +5,7 @@ straylight/Cargo.lock
 notes.md
 .env
 sandbox/
+.adk/
 
 # Ignore cloned sub-repositories
 .github/
@@ -13,3 +14,4 @@ packages/
 straylight/
 docs/
 wintermute/
+installer/
