@@ -9,13 +9,12 @@ mod sys 'just/sys.just'
 mod git 'just/git.just'
 mod straylight 'just/straylight.just'
 mod pkg 'just/pkg.just'
+mod fstools 'just/fstools.justfile'
 mod live 'just/live.just'
 mod wintermute 'just/wintermute.just'
 
 # Global entry points and backward-compatible aliases
-alias setup := sys::setup
 alias clean := sys::clean
 alias build-straylight := straylight::build
-alias build-package := pkg::build
-alias build-package-group := pkg::build-group
+alias build-sandbox := sys::build-sandbox
 

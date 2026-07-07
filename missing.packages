@@ -1,0 +1,27 @@
+# system
+fwupd
+linux-firmware
+~which~/type
+
+# server
+podman-compose
+nftables
+dropbear
+tailscale
+netcat-openbsd
+iproute2
+dnsmasq
+tldr
+bat
+rg
+fzf
+fd
+bluez
+
+# desktop
+pipewire
+wayland
+gstreamer
+mesa
+kitty
+

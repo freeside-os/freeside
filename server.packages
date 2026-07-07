@@ -1,7 +1,0 @@
-podman-compose
-nftables
-dropbear
-tailscale
-netcat-openbsd
-iproute2
-dnsmasq
