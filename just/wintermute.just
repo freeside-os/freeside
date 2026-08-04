@@ -1,19 +1,14 @@
-# Freeside Wintermute packaging agent orchestrations
+# Freeside Wintermute Agentic Platform Orchestrations
 set dotenv-load := false
 set working-directory := ".."
 
-# Run wintermute interactive command line interface (or with optional query)
-run query="":
-    cd wintermute && uv run adk run app {{ if query == "" { "" } else { quote(query) } }}
+# Run wintermute manifest file or enter interactive CLI menu
+run *args="":
+    cd wintermute && uv run python -m app.cli run {{ quote(args) }}
 
-# Start the local ADK Web UI
-web:
-    cd wintermute && uv run adk web app \
-        2>&1 | tee .adk/server.log
-
-# Run the revamped wintermute Click CLI with any command and arguments
+# Run the wintermute Click CLI with any command and arguments
 cli *args="":
-    cd wintermute && uv run python -m app.cli {{args}}
+    cd wintermute && uv run python -m app.cli {{ quote(args) }}
 
 # Run wintermute tests
 tests:
