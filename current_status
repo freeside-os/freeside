@@ -1,0 +1,4 @@
+1. Fixed ghost toolchain dependencies (LLVM rebuilt with compiler-rt atomics, removing libatomic requirement).
+2. Rebuilt sandbox and cryptsetup with shared libcryptsetup.so.12 & libdevmapper.so.1.02.
+3. Rebuilt Live ISO image (build/freeside-live.iso).
+4. Ready to test LUKS boot unlock via `just live::run` / `just live::boot-system`.

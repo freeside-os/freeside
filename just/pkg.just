@@ -4,51 +4,21 @@ set working-directory := ".."
 
 keep_sandbox := "false"
 
+flags := if keep_sandbox == "true" { "--keep-sandbox" } else { "" }
+
 # Compile a user-space package by name
+# Note: Sibling module targets (straylight::build, fstools::build) must be invoked explicitly in recipe body
+# because Just isolated module scoping does not allow cross-module dependencies in recipe headers.
 build pkg_name:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    
     just straylight::build
     just fstools::build
-    
-    FLAGS=""
-    if [ "{{keep_sandbox}}" = "true" ]; then
-        FLAGS="--keep-sandbox"
-    fi
-    
-    FSTOOLS_PATH="$(pwd)/build/fstools" \
-    STRAYLIGHT_FSTOOLS_PATH="$(pwd)/build/fstools" \
-    FSTOOLS_PACKAGES_DIR="$(pwd)/packages" \
-    FSTOOLS_BUILD_DIR="$(pwd)/build" \
-    FSTOOLS_OUTPUT_DIR="$(pwd)/build/packages" \
-    STRAYLIGHT_PACKAGES_ROOT="$(pwd)/packages" \
-    STRAYLIGHT_BUILDER_ROOT="$(pwd)/build" \
-    STRAYLIGHT_BUILDER_OUTPUT_ROOT="$(pwd)/build/packages" \
-    sudo -E build/straylight build --pkg "{{pkg_name}}" $FLAGS
+    sudo -E build/straylight build --pkg "{{pkg_name}}" {{flags}}
 
 # Compile all user-space packages belonging to a specific group inside a single sandbox
 build-group group_name:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    
     just straylight::build
     just fstools::build
-    
-    FLAGS=""
-    if [ "{{keep_sandbox}}" = "true" ]; then
-        FLAGS="--keep-sandbox"
-    fi
-
-    FSTOOLS_PATH="$(pwd)/build/fstools" \
-    STRAYLIGHT_FSTOOLS_PATH="$(pwd)/build/fstools" \
-    FSTOOLS_PACKAGES_DIR="$(pwd)/packages" \
-    FSTOOLS_BUILD_DIR="$(pwd)/build" \
-    FSTOOLS_OUTPUT_DIR="$(pwd)/build/packages" \
-    STRAYLIGHT_PACKAGES_ROOT="$(pwd)/packages" \
-    STRAYLIGHT_BUILDER_ROOT="$(pwd)/build" \
-    STRAYLIGHT_BUILDER_OUTPUT_ROOT="$(pwd)/build/packages" \
-    sudo -E build/straylight build --group "{{group_name}}" $FLAGS
+    sudo -E build/straylight build --group "{{group_name}}" {{flags}}
 
 # Clean compiled user-space packages
 clean:

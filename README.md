@@ -37,6 +37,12 @@ If you already cloned this repository:
 ```bash
 just setup
 ```
+By default, the stage0/stage1 `bootstrap` repository is omitted. To include the `bootstrap` repository:
+```bash
+just setup --include-bootstrap
+# Or directly:
+./setup.sh --include-bootstrap
+```
 
 ---
 

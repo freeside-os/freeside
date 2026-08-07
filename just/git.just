@@ -2,7 +2,7 @@
 set dotenv-load := false
 set working-directory := ".."
 
-git_repos := "bootstrap packages straylight docs .github wintermute installer"
+git_repos := "bootstrap packages straylight docs .github wintermute installer fstools"
 
 # List git status of all configured repositories
 status:
@@ -30,6 +30,8 @@ diff:
     done
 
 # Create and push a git tag across all repositories (fails if there are uncommitted changes)
+# Note: Uses bash shebang with set -euo pipefail for atomic multi-repo status auditing
+# to prevent partial tag creation/pushing if any repo has uncommitted changes.
 tag tag_name:
     #!/usr/bin/env bash
     set -euo pipefail

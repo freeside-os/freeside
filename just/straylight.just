@@ -2,11 +2,13 @@
 set dotenv-load := false
 set working-directory := ".."
 
+export RUSTFLAGS := "-L " + justfile_directory() + "/straylight/lib"
+
 # Build the straylight package manager CLI
 build:
     @echo "=== [Root Coordinator] Building Straylight CLI ==="
-    RUSTFLAGS="-L $(pwd)/straylight/lib" cargo test --manifest-path straylight/Cargo.toml -- --test-threads=1
-    RUSTFLAGS="-L $(pwd)/straylight/lib" cargo build --manifest-path straylight/Cargo.toml --release
+    cargo test --manifest-path straylight/Cargo.toml -- --test-threads=1
+    cargo build --manifest-path straylight/Cargo.toml --release
     mkdir -p build
     sudo chown "$(id -u):$(id -g)" build
     rm -f build/straylight
@@ -16,7 +18,7 @@ build:
 # Run the straylight package manager tests
 test:
     @echo "=== [Straylight] Running Straylight CLI Tests ==="
-    RUSTFLAGS="-L $(pwd)/straylight/lib" cargo test --manifest-path straylight/Cargo.toml -- --test-threads=1
+    cargo test --manifest-path straylight/Cargo.toml -- --test-threads=1
 
 # Clean straylight build artifacts and target files
 clean:

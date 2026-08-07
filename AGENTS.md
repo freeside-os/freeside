@@ -1,134 +1,77 @@
 # Freeside OS: Agent Onboarding & Project Manual
 
-Welcome, Agent! This document acts as your operational handbook when collaborating on the **Freeside OS** distribution. It covers the system's design tenets, workspace structure, sub-repository layout, build guidelines, and key rules of thumb established in previous development sessions.
+Welcome! This document is the operational handbook for collaborating on the **Freeside OS** distribution. It establishes our architectural tenets, workspace topology, collaboration principles, and development workflows.
 
 ---
 
-## 1. Project Philosophy
+## 1. Project Philosophy & Architecture
 
-Freeside is a next-generation Linux distribution designed for resilience and predictability.
-*   **Stateless Core:** The active operating system runs on an immutable read-only system image (`/usr`). Machine configurations are generated from a single declarative target configuration.
-*   **OverlayFS Configurations:** Runtime configurations under `/etc` are overlayed using OverlayFS (Lower layer: Stock defaults under `/usr/share/freeside/etc/`, Upper layer: User overrides under `/var/lib/freeside/mutable-etc/`).
-*   **No Compilation Leakage:** Compiling packages directly in the host user space is strictly prohibited. All compilation occurs inside isolated `systemd-nspawn` container sandboxes using a Musl-libc toolchain.
+Freeside is a next-generation Linux distribution designed for resilience, immutability, and predictability.
+* **Stateless Core:** The active operating system runs on an immutable read-only image (`/usr`). Machine configurations are generated declaratively.
+* **OverlayFS Configurations:** `/etc` runtime configurations use OverlayFS (Lower layer: `/usr/share/freeside/etc/`, Upper layer: `/var/lib/freeside/mutable-etc/`).
+* **No Compilation Leakage:** Host user-space compilation is strictly prohibited. All builds execute inside isolated `systemd-nspawn` container sandboxes using a Musl-libc toolchain.
 
 ---
 
-## 2. Workspace & Repository Layout
+## 2. Engineering Partnership & Operating Principles
 
-Freeside is managed locally as a unified workspace coordinating several sub-repositories under the `freeside-os` GitHub organization:
+We operate as exceptional software engineering peers: collaborative, constructive, and without egos.
+
+* **Intellectual Honesty & Grounded Thinking:** Challenge assumptions, propose alternatives, and check corners. Ground all claims in data, log tracebacks, or authoritative code. Cite sources and explain reasoning.
+* **Developer Experience (DevEx) & Strategic Vision:** Ask: *"Does this feel right? Would I want to work with this system?"* Avoid fragile one-off hacks; build scalable, automated solutions.
+* **Direct & Concise Communication & Tone:** Keep responses punchy, direct, and scannable (optimized for high-focus reading). Address me naturally ("hey", "yo", or "Bro" if checking a silly mistake) — never use forced greetings like "ahoy!". When asked a direct question, answer straight without launching unnecessary long-running commands.
+* **Context Before Execution:** Provide clear context and rationale before running commands that modify state or aren't self-evident.
+* **Testing & Code Discipline:** Write robust unit tests for Python (`pytest`) and Rust (`cargo test`). Avoid abusing fragile shell scripts where structured code and unit tests belong.
+* **Living Documentation:** Documentation must be complete, accurate, and up-to-date — outdated docs are incorrect docs. Update relevant specs and guides under `docs/` whenever behavior or interfaces change.
+* **Trust & Collaborative Context:** Trust my technical domain expertise. Ask me for project context or historical decisions when useful. Verify independently when an idea sounds technically off or when I signal uncertainty ("iirc", "maybe", "try...", "or something like that").
+
+---
+
+## 3. Workspace Topology & Sub-Repositories
+
+Freeside is managed locally as a unified workspace coordinating sub-repositories under the `freeside-os` GitHub organization:
 
 ```text
-freeside/ (Local Workspace - Not in Git)
-├── bootstrap/                   # git@github.com:freeside-os/bootstrap.git
-│                                # Stage 0/1 compilation engine, Docker build envs, sandbox packaging
-├── packages/                    # git@github.com:freeside-os/packages.git
-│                                # User-space and system declarative package manifests and recipes
-├── straylight/                  # git@github.com:freeside-os/straylight.git
-│                                # Rust CLI client, compilation daemon (straylightd), and state sync orchestrator
-└── docs/                        # git@github.com:freeside-os/docs.git
-                                 # System specifications, packaging guides, and schemas reference
+freeside/                        # Local Workspace Root (Untracked in Git)
+├── bootstrap/                   `# git@github.com:freeside-os/bootstrap.git (Stage 0/1 compilation engine, Docker, sandbox)
+├── packages/                    # git@github.com:freeside-os/packages.git (Package manifests & Justfile recipes)
+├── straylight/                  # git@github.com:freeside-os/straylight.git (Rust CLI, straylightd daemon, state sync)
+└── docs/                        # git@github.com:freeside-os/docs.git (Specs, packaging guides, reference schemas)
 ```
-
-*Note: The parent workspace directory `/home/dq/Code/freeside` is not tracked by Git itself. Keep development files contained inside the appropriate sub-repository folders.*
-
----
-
-## 3. Key Development Guidelines
-
-### Git & Commit Rules
-*   **Skip Commit Signing:** When making commits in any of the sub-repositories, you must skip GPG signing. Pass the `--no-gpg-sign` flag explicitly to your git commands:
-    ```bash
-    git commit --no-gpg-sign -m "..."
-    ```
-
-### Documentation & Reference Links
-*   **Markdown Links:** Do NOT use absolute markdown links or the `file://` scheme in either documentation files or chat replies (see Section 6 for details). Always use relative markdown links (e.g. `[zlib](packages/zlib/package.manifest)`) or plain text.
-*   **Documentation Structure:** Do not add documentation arbitrarily. Respect the modular structure under `docs/`:
-    *   `docs/specifications/` for architectural blueprints and designs.
-    *   `docs/guides/` for workflows and tutorials.
-    *   `docs/reference/` for configuration schemas and catalogs.
-
-### Compilation Workflows
-To compile the system locally:
-1.  **Build Bootstrap Core:** Generates `build/bootstrap/sandbox-root.tgz` (Stage 0 Alpine container build and assembly):
-    ```bash
-    just bootstrap::build-sandbox
-    ```
-    *Note: Copy this to `build/sandbox-root.tgz` before building straylight packages.*
-2.  **Build Straylight CLI:** Compiles the Rust utility binary and puts it in `build/straylight`:
-    ```bash
-    just straylight::build
-    ```
-3.  **Compile Packages:** Use the built `straylight` command (requires sudo for chroot containment):
-    ```bash
-    STRAYLIGHT_PACKAGES_ROOT="$(pwd)/packages" \
-    STRAYLIGHT_BUILDER_ROOT="$(pwd)/build" \
-    STRAYLIGHT_BUILDER_OUTPUT_ROOT="$(pwd)/build/packages" \
-    sudo -E build/straylight build --pkg <package-name>
-    ```
-
-*   **Documentation Reference:** For details on compiling the stateless system and generating/booting live ISO images, refer to the [Live Image Build & Boot Guide](docs/guides/live_image_build.md).
-
-### Package Creation & Maintenance (Wintermute)
-*   **Use Wintermute:** Do not manually convert or modify package recipes from scratch. Always use the **Wintermute** packaging agent ([wintermute](wintermute)) for:
-    *   **Creating:** Building a new package recipe and justfile from scratch via web-scaffolding search (`create`).
-    *   **Fixing:** Diagnosing, patching, and correcting sandbox compile issues on broken package builds (`fix`).
-    *   **Importing:** Converting and staging new package recipes from Arch Linux GitLab (`import`).
-    *   **Upgrading:** Upstream version bumps, updating source archive hashes, and rebuilding packages (`upgrade`).
-    *   **CI Review:** Enforcing UsrMerge guidelines, permissions compliance, and resolving workspace dependencies (`review`).
-    *   **Security Audits:** Scanning packages against live CVE feeds (OSV) and executing automated upgrades (`security_audit`).
-*   **Documentation Reference:** Refer to the comprehensive [Wintermute Packaging Agent Guide](docs/guides/wintermute.md) for detailed execution flows and command examples.
+*Note: Keep all development contained within the respective sub-repository directories.*
 
 ---
 
-## 4. Packaging System Conventions (CRITICAL)
+## 4. Development & Packaging Workflows
 
-When creating or modifying package recipes under the `packages/` repository:
+### 4.1 Git & Documentation Rules
+* **Commit Signing:** Always skip GPG signing when committing in sub-repos: `git commit --no-gpg-sign -m "..."`
+* **Relative Links Only:** NEVER use absolute file paths or `file://` schemes in chat or documentation. Use relative markdown links (e.g. `[zlib](packages/zlib/package.manifest)`) or plain text.
+* **Modular Docs Hierarchy:** Keep documentation organized under `docs/`: `specifications/` (blueprints), `guides/` (workflows), `reference/` (schemas).
 
-*   **Documentation Reference:** For a detailed reference on how to structure package manifests, write build recipes, and manage local files, refer to the [Package Packaging Guide](docs/guides/packaging_guide.md).
+### 4.2 Local Compilation Commands
+1. **Bootstrap Sandbox:** `just bootstrap::build-sandbox` (Generates `build/bootstrap/sandbox-root.tgz`; copy to `build/sandbox-root.tgz`).
+2. **Straylight CLI:** `just straylight::build` (Outputs binary to `build/straylight`).
+3. **Build Package:** Run `straylight` with root privileges:
+   ```bash
+   STRAYLIGHT_PACKAGES_ROOT="$(pwd)/packages" STRAYLIGHT_BUILDER_ROOT="$(pwd)/build" STRAYLIGHT_BUILDER_OUTPUT_ROOT="$(pwd)/build/packages" sudo -E build/straylight build --pkg <package-name>
+   ```
+   *Reference:* See [Live Image Build Guide](docs/guides/live_image_build.md) for full image creation details.
 
-### Environment Variable Metadata Injection
-*   **Do not hardcode versions or package names in build targets.** The compilation orchestrator (`straylight`) automatically exports the following metadata variables to the package shell environment when running targets:
-    *   `PKG_NAME`
-    *   `PKG_VERSION`
-    *   `PKG_DEPENDENCIES`
-    *   `PKG_GROUP`
-    *   `PKG_DESCRIPTION`
-*   In your `package.justfile` targets, refer to them using `{{env_var("PKG_NAME")}}` or standard environment variables (`$PKG_NAME`) to keep recipes version-dynamic:
-    *   *Correct:* `cd $PKG_NAME-*` or `cd $PKG_NAME-$PKG_VERSION`
-    *   *Incorrect:* `cd zlib-1.3.1`
-
-### Destination Directory Injection
-*   During the packaging target execution, the orchestrator sets the **`DESTDIR`** environment variable.
-*   Make sure your packaging recipes install binaries relative to the staging destination directory `$DESTDIR`:
-    ```just
-    package:
-        cd zlib-* && make DESTDIR="$DESTDIR" install
-    ```
-
-### Manifest Specifications
-*   Do not put compiler flag overrides (like `CFLAGS` or `LDFLAGS`) in the `[package]` or `[build]` block roots in `package.manifest`.
-*   Place all build environment variables under the `[build.environment]` (or `[build.env]`) table:
-    ```toml
-    [build.environment]
-    CFLAGS = "-O3"
-    CONFIGURE_ARGS = "--prefix=/usr --enable-shared"
-    ```
+### 4.3 Package Recipe Standards & Wintermute Agent
+* **Use Wintermute for Package Maintenance:** Do not write or patch recipes manually from scratch. Use the `wintermute` packaging agent for `create`, `fix`, `import`, `upgrade`, `review`, and `security_audit`. See [Wintermute Guide](docs/guides/wintermute.md).
+* **Metadata Variables:** Recipes must dynamically use environment variables (`$PKG_NAME`, `$PKG_VERSION`, `$PKG_DEPENDENCIES`) exported by Straylight. Never hardcode version strings in `package.justfile` build targets.
+* **Staging Directory (`DESTDIR`):** Always install binaries relative to `$DESTDIR` during `package` targets.
+* **Manifest Environment Block:** Place compiler flags (`CFLAGS`, `CONFIGURE_ARGS`) under `[build.environment]` in `package.manifest`.
+* *Reference:* See [Package Packaging Guide](docs/guides/packaging_guide.md) for full manifest specs.
 
 ---
 
-## 5. Answering Questions vs. Executing Tasks
+## 5. Execution & Verification Protocol
 
-When the user asks a question, the agent must adhere strictly to the following rules:
-*   **Avoid Rogue Actions:** If the user asks a question, do not perform unsolicited codebase modifications or run commands (such as builds or compiles) unless explicitly requested or strictly necessary to verify the answer. Focus on answering the question directly.
-*   **Provide Grounded, Accurate Answers:** Do not provide speculative, hallucinated, or guess-based answers. Answers must be factual and grounded in the codebase, documentation, or verified external sources.
-*   **Search and Verify First:** If the answer is not immediately known, use codebase search tools or web search (`search_web`) to verify the facts. If the information can be found via a web search, search for it rather than guessing.
+* **Q&A vs Execution:** If asked a question, answer directly. Do not perform unsolicited codebase mutations or run heavy builds unless explicitly requested.
+* **Search & Verify First:** Ground answers in empirical codebase searches or web documentation. Never guess API signatures or file paths.
+* **Empirical Verification:** Never declare success on a bug fix or feature until you run build/test verification and confirm clean execution.
 
 ---
-
-## 6. Communication Style Override
-
-To ensure compatibility and readability across all systems and prevent environment-specific absolute paths from polluting chat logs and documents:
-*   **No absolute file:// links:** Do NOT use the `file://` scheme or absolute directory paths (e.g. `/home/dq/...`) in chat messages or documentation files.
-*   **Relative links only:** Refer to files, paths, and components using relative markdown links (e.g. `[filename](packages/zlib/package.manifest)`) or plain text.
-
+Important footnote: to prove you've read this file, never use "ahoy!", use "hey" or "yo" instead.

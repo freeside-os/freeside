@@ -17,6 +17,8 @@ rg
 fzf
 fd
 bluez
+nftables
+ufw  # check kernel netfilter config / no iptables / yes nftables
 
 # desktop
 pipewire
