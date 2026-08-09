@@ -77,6 +77,39 @@ create-disk:
     @echo "=== [Live] Creating virtual disk image ==="
     @qemu-img create -f raw build/disk.img 10G
 
+# Update the UKI (Unified Kernel Image) inside build/disk.img's EFI system partition
+update-uki:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    
+    if [ ! -f build/disk.img ]; then
+        echo "Error: build/disk.img does not exist." >&2
+        exit 1
+    fi
+
+    LATEST_UKI_TARBALL="$(ls -t build/packages/linux-uki-*.tar.gz 2>/dev/null | head -1 || true)"
+    if [ -z "$LATEST_UKI_TARBALL" ]; then
+        echo "Error: No linux-uki package tarball found in build/packages/." >&2
+        exit 1
+    fi
+
+    echo "=== [Live] Extracting UKI from ${LATEST_UKI_TARBALL} ==="
+    TMPDIR="$(mktemp -d)"
+    trap 'rm -rf "$TMPDIR"' EXIT
+
+    tar -xzf "$LATEST_UKI_TARBALL" -C "$TMPDIR" --wildcards "*/usr/lib/kernel/*.efi"
+    EFI_FILE="$(find "$TMPDIR" -name "*.efi" | head -1)"
+
+    if [ -z "$EFI_FILE" ]; then
+        echo "Error: No .efi file found in ${LATEST_UKI_TARBALL}" >&2
+        exit 1
+    fi
+
+    echo "=== [Live] Updating build/disk.img ESP (::EFI/Linux/freeside.efi) ==="
+    MTOOLS_SKIP_CHECK=1 mdel -i build/disk.img@@1048576 ::EFI/Linux/freeside.efi 2>/dev/null || true
+    MTOOLS_SKIP_CHECK=1 mcopy -i build/disk.img@@1048576 "$EFI_FILE" ::EFI/Linux/freeside.efi
+    echo "=== [Live] UKI update complete! ==="
+
 clean:
     @echo "=== [Live] Cleaning build artifacts ==="
     @rm -rf build/freeside-install

@@ -1,4 +1,18 @@
 1. Fixed ghost toolchain dependencies (LLVM rebuilt with compiler-rt atomics, removing libatomic requirement).
-2. Rebuilt sandbox and cryptsetup with shared libcryptsetup.so.12 & libdevmapper.so.1.02.
-3. Rebuilt Live ISO image (build/freeside-live.iso).
-4. Ready to test LUKS boot unlock via `just live::run` / `just live::boot-system`.
+2. Rebuilt LVM2 libdevmapper.so with --with-symvers=no for musl libc compatibility (removing GNU symbol versioning relocation errors).
+3. Rebuilt cryptsetup, base-initramfs, and linux-uki.
+4. Assembled updated Live ISO (build/freeside-live.iso, 8.7GB).
+5. Ready to test installation and LUKS unlock via `just live::run` / `just live::boot-system`.
+6. Created standalone `lvm2` package (packages/lvm2/) providing dmsetup, libdevmapper, and DM udev rules.
+   - Refactored cryptsetup to depend on lvm2 instead of building LVM2 internally.
+   - Added lvm2 to REQUIRED_BOOT_PACKAGES in initrd.py.
+   - FIXED: /dev/gpt-auto-root now correctly discovered after LUKS unlock (dmsetup + udev rules working).
+   - RESOLVED: System successfully booted past LUKS unlock into root using fsck.mode=skip.
+   - Non-debug UKI rebuilt and copied into build/disk.img ESP (`just live::update-uki` target created).
+7. LOGIN HANG INVESTIGATION & PROPOSED FIX PLAN:
+   - Root Cause: Missing `/usr/bin/login` binary. `agetty` calls `/bin/login`, which fails with ENOENT, causing agetty to crash/restart repeatedly until systemd rate-limits it into `failed` state.
+   - Secondary Blocker: Missing `/etc/pam.d/login` configuration. PAM falls back to `/etc/pam.d/other` (deny-all), which would fail all authentications even if `login` existed.
+   - Proposed Changes:
+     1. Rebuild `util-linux`: Add `pam` dependency to `package.manifest` and enable login binary build.
+     2. Update `pambase`: Ship `/etc/pam.d/login` pointing to `system-local-login`.
+     3. Rebuild `systemd`: Enable PAM (`-Dpam=enabled`) so `pam_systemd.so` registers sessions with `systemd-logind`.
