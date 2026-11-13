@@ -4,6 +4,7 @@ straylight/target/
 straylight/Cargo.lock
 notes.md
 .env
+.wintermute/
 sandbox/
 .adk/
 

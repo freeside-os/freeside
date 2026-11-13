@@ -1,4 +1,4 @@
 [tools]
-python = "3.13.2"
+python = "3.15.2"
 uv = "0.12.1"
 just = "1.57.0"

@@ -127,4 +127,20 @@ To purge compiled user-space packages:
 just pkg::clean           # Or use alias: just clean-packages
 ```
 
+---
+
+## Wintermute AI Harness
+
+To use Wintermute from the workspace root, configure your Gemini API key in a git-ignored `.env` file (seeded from [.env-example](.env-example)) and launch the interactive REPL or one-shot CLI:
+
+```bash
+cp .env-example .env
+# Edit .env and set GEMINI_API_KEY=...
+
+just wintermute chat
+just wintermute exec "Patch CVE in zlib" --domain packages --target zlib
+```
+
+See the [Wintermute Platform Guide](docs/guides/wintermute.md) and [wintermute/README.md](wintermute/README.md) for full configuration, pipeline, and REPL command details.
+
 
