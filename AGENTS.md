@@ -32,11 +32,14 @@ We operate as exceptional software engineering peers: collaborative, constructiv
 Freeside is managed locally as a unified workspace coordinating sub-repositories under the `freeside-os` GitHub organization:
 
 ```text
-freeside/                        # Local Workspace Root (Untracked in Git)
-├── bootstrap/                   `# git@github.com:freeside-os/bootstrap.git (Stage 0/1 compilation engine, Docker, sandbox)
+freeside/                        # Local Workspace Root (git@github.com:freeside-os/freeside.git)
+├── bootstrap/                   # git@github.com:freeside-os/bootstrap.git (Stage 0/1 compilation engine, Docker, sandbox)
+├── docs/                        # git@github.com:freeside-os/docs.git (Specs, packaging guides, reference schemas, FLIPs)
+├── fstools/                     # git@github.com:freeside-os/fstools.git (Python builder/dev CLI: pkg, initrd, image, sandbox)
+├── installer/                   # git@github.com:freeside-os/installer.git (Python Textual TUI system installer)
 ├── packages/                    # git@github.com:freeside-os/packages.git (Package manifests & Justfile recipes)
 ├── straylight/                  # git@github.com:freeside-os/straylight.git (Rust CLI, straylightd daemon, state sync)
-└── docs/                        # git@github.com:freeside-os/docs.git (Specs, packaging guides, reference schemas)
+└── wintermute/                  # git@github.com:freeside-os/wintermute.git (Autonomous agentic development & packaging harness)
 ```
 *Note: Keep all development contained within the respective sub-repository directories.*
 

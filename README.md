@@ -8,16 +8,18 @@ Freeside is a next-generation, independent Linux distribution engineered for res
 
 ```text
 freeside/ (Workspace Root)
-├── bootstrap/                   # Stage 0 bootstrap engine
+├── bootstrap/                   # Stage 0 bootstrap engine (optional)
 │   ├── justfile                 # Local build/clean targets
 │   ├── Stage0.sh                # Host-driven environment download & assembly
 │   ├── sources.txt              # Registry of pre-compiled musl assets
 │   ├── packages.sh              # Central list of packages (Stage 0 APKs)
 │   └── patches/                 # Architecture or musl-specific patches
 ├── docs/                        # Project technical specifications & designs
-├── installer/                   # Secure interactive TUI installer (Rust)
-├── packages/                    # User-space packages recipes
-└── straylight/                  # Custom package manager CLI and state daemon (Rust)
+├── fstools/                     # Developer & builder CLI (pkg, initrd, image, sandbox)
+├── installer/                   # Declarative interactive TUI installer (Python/Textual)
+├── packages/                    # User-space package manifests & recipes
+├── straylight/                  # Custom package manager CLI and state daemon (Rust)
+└── wintermute/                  # Autonomous agentic development & packaging harness
 ```
 
 ---
@@ -73,13 +75,13 @@ Freeside OS bootstrapping is a two-stage process:
   cp build/bootstrap/sandbox-root.tgz build/sandbox-root.tgz
   ```
 
-* **Stage 1: Pure Sandbox Recompilation**
-  To rebuild the base and builder packages inside the isolated Freeside sandbox (rebuilding a pure environment):
+* **Stage 1: Pure Sandbox Recompilation & Assembly**
+  To rebuild the base and builder packages inside the isolated Freeside sandbox and assemble a pure environment:
   ```bash
-  just sys::build-sandbox   # Or use alias: just build-sandbox
+  just sandbox::build       # Or use aliases: just build-sandbox / just sys::build-sandbox
   ```
-  This compiles the packages inside the sandbox and generates the final, pure `build/sandbox-root.tgz`.
-  *(To skip cleaning the existing `build/sandbox` directory, pass the `keep_sandbox=true` variable: `just keep_sandbox=true build-sandbox`)*
+  This assembles the compiled `base` and `builder` packages into the final, pure `build/sandbox-root.tgz`.
+  *(To skip cleaning the existing `build/sandbox` directory during package builds, pass the `keep_sandbox=true` variable: `just keep_sandbox=true pkg::build <package-name>`)*
 
 ### 2. Build the Straylight CLI
 To build the `straylight` package manager CLI:
