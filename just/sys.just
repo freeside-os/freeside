@@ -10,15 +10,13 @@ keep_sandbox := "false"
 setup *args="":
     @./setup.sh {{args}}
 
-# Assemble the compiler sandbox from pre-built base + builder packages
-build-sandbox:
-    {{ ensure_artifact("build/fstools", "fstools::build") }}
-    build/fstools sandbox build
-
 # Clean all subprojects and local build workspaces recursively
 clean:
     @echo "=== [Root Coordinator] Cleaning Multi-Repo Workspace ==="
     just straylight::clean
+    just fstools::clean
+    just installer::clean
+    just wintermute::clean
     @if [ -d "bootstrap" ]; then \
         echo "=== [Bootstrap] Purging sandbox build artifacts ==="; \
         just bootstrap::clean; \
@@ -26,36 +24,16 @@ clean:
     @echo "=== [Root Coordinator] Purging build logs ==="
     sudo rm -f build/*.log
 
-# Purge active build sandbox directory
+# --- Backward-Compatible Sandbox Delegations ---
+
+# Assemble the compiler sandbox (forwarded to sandbox::build)
+build-sandbox:
+    just sandbox::build
+
+# Purge active build sandbox directory (forwarded to sandbox::clean)
 purge-sandbox:
-    @echo "=== [sys] Purging active build sandbox ==="
-    sudo rm -rf build/sandbox
+    just sandbox::clean
 
-
-# Start an interactive shell (bash) inside the sandbox container
+# Start an interactive shell inside sandbox container (forwarded to sandbox::shell)
 run-sandbox:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    
-    if [ ! -d "build/sandbox" ]; then
-        echo "Active sandbox directory build/sandbox does not exist."
-        echo "Please build a package or extract sandbox-root.tgz first."
-        exit 1
-    fi
-    
-    echo "=== [sys] Entering sandbox (interactive bash shell) ==="
-    sudo systemd-nspawn \
-        -D build/sandbox \
-        --bind "$(pwd)/packages:/workspace/packages" \
-        --bind "$(pwd)/build:/workspace/build" \
-        --bind "$(pwd)/build/packages:/workspace/packages_output" \
-        --as-pid2 \
-        --register=no \
-        --setenv=STRAYLIGHT_PACKAGES_ROOT=/workspace/packages \
-        --setenv=STRAYLIGHT_BUILDER_ROOT=/workspace/build \
-        --setenv=STRAYLIGHT_BUILDER_OUTPUT_ROOT=/workspace/packages_output \
-        --setenv=PEX_EMIT_WARNINGS=false \
-        /bin/bash
-    echo "=== [sys] destroying sandbox ==="
-    sudo rm -rf build/sandbox
-
+    just sandbox::shell

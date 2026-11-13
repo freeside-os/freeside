@@ -11,18 +11,33 @@ keep_sandbox := "false"
 # Import shared functions
 import 'just/common.just'
 
-# Import sub-modules
+# --- Subprojects (Developer Tools & Infrastructure) ---
 mod? bootstrap 'bootstrap/justfile'
-mod sys 'just/sys.just'
-mod git 'just/git.just'
-mod straylight 'just/straylight.just'
-mod pkg 'just/pkg.just'
-mod fstools 'just/fstools.justfile'
-mod live 'just/live.just'
-mod wintermute 'just/wintermute.just'
+mod straylight 'straylight/justfile'
+mod installer 'installer/justfile'
+mod fstools 'fstools/justfile'
+mod wintermute 'wintermute/justfile'
 
-# Global entry points and backward-compatible aliases
+# --- OS Domains (Freeside Distribution Pipelines) ---
+mod pkg 'just/pkg.just'
+mod sandbox 'just/sandbox.just'
+mod live 'just/live.just'
+mod git 'just/git.just'
+mod sys 'just/sys.just'
+
+# --- Global Convenience Aliases & Shortcuts ---
+alias setup := sys::setup
 alias clean := sys::clean
 alias build-straylight := straylight::build
-alias build-sandbox := sys::build-sandbox
+alias build-installer := installer::build
+alias build-sandbox := sandbox::build
+alias status := git::status
 
+# Run test suites across all core subprojects
+test-all:
+    @echo "=== Running all subproject test suites ==="
+    just straylight::test
+    just fstools::test
+    just installer::test
+    just wintermute::test
+    @echo "=== All test suites passed! ==="

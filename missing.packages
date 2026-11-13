@@ -1,4 +1,7 @@
 # system
+pam/pambase
+login
+
 fwupd
 linux-firmware
 ~which~/type
