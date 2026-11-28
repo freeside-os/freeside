@@ -2,9 +2,9 @@
 set dotenv-load := false
 
 # Centralized Workspace Environment Variables
-export STRAYLIGHT_PACKAGES_ROOT := justfile_directory() + "/packages"
-export STRAYLIGHT_BUILDER_ROOT := justfile_directory() + "/build"
-export STRAYLIGHT_BUILDER_OUTPUT_ROOT := justfile_directory() + "/build/packages"
+export STRAYLIGHT_PACKAGES_ROOT := env_var_or_default("STRAYLIGHT_PACKAGES_ROOT", justfile_directory() + "/packages")
+export STRAYLIGHT_BUILDER_ROOT := env_var_or_default("STRAYLIGHT_BUILDER_ROOT", justfile_directory() + "/build")
+export STRAYLIGHT_BUILDER_OUTPUT_ROOT := env_var_or_default("STRAYLIGHT_BUILDER_OUTPUT_ROOT", justfile_directory() + "/build/packages")
 
 keep_sandbox := "false"
 
