@@ -10,14 +10,14 @@ flags := if keep_sandbox == "true" { "--keep-sandbox" } else { "" }
 
 # Compile a user-space package by name
 build pkg_name:
-    just straylight::build
-    just fstools::build
+    {{ ensure_artifact("build/straylight", "straylight::build") }}
+    {{ ensure_artifact("build/fstools", "fstools::build") }}
     sudo -E build/straylight build --pkg "{{pkg_name}}" {{flags}}
 
 # Compile all user-space packages belonging to a specific group inside a single sandbox
 build-group group_name:
-    just straylight::build
-    just fstools::build
+    {{ ensure_artifact("build/straylight", "straylight::build") }}
+    {{ ensure_artifact("build/fstools", "fstools::build") }}
     sudo -E build/straylight build --group "{{group_name}}" {{flags}}
 
 alias group := build-group
@@ -56,6 +56,11 @@ resolve pkg_name:
 list group="":
     {{ ensure_artifact("build/fstools", "fstools::build") }}
     @if [ -n "{{group}}" ]; then build/fstools pkg list --group "{{group}}"; else build/fstools pkg list; fi
+
+# Check upstream versions in parallel for a package group (or all packages)
+check-updates group="":
+    {{ ensure_artifact("build/fstools", "fstools::build") }}
+    @if [ -n "{{group}}" ]; then build/fstools pkg check-updates --group "{{group}}"; else build/fstools pkg check-updates --all; fi
 
 # Audit a package (or '--all') against OSV security feeds
 audit target="--all":
