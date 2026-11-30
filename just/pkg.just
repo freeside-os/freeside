@@ -22,6 +22,14 @@ build-group group_name:
 
 alias group := build-group
 
+# Compile all packages that depend on a given package inside a single sandbox
+build-dependents pkg_name:
+    {{ ensure_artifact("build/straylight", "straylight::build") }}
+    {{ ensure_artifact("build/fstools", "fstools::build") }}
+    sudo -E build/straylight build --dependents "{{pkg_name}}" {{flags}}
+
+alias dependents := build-dependents
+
 # Create a new package skeleton in packages/<pkg_name>
 create pkg_name version="1.0.0" group="extra" description="":
     {{ ensure_artifact("build/fstools", "fstools::build") }}
@@ -51,6 +59,11 @@ info pkg_name:
 resolve pkg_name:
     {{ ensure_artifact("build/fstools", "fstools::build") }}
     build/fstools pkg resolve --pkg "{{pkg_name}}"
+
+# Resolve topological build order for all packages that depend on a given package
+resolve-dependents pkg_name:
+    {{ ensure_artifact("build/fstools", "fstools::build") }}
+    build/fstools pkg resolve --dependents "{{pkg_name}}"
 
 # List packages and package groups
 list group="":
