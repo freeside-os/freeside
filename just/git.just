@@ -67,3 +67,45 @@ tag tag_name:
         fi
     done
     echo "✓ Tag {{tag_name}} created and pushed successfully across all repositories."
+
+# Fast-forward pull changes across the workspace and all configured repositories
+pull:
+    #!/usr/bin/env bash
+    set -uo pipefail
+
+    succeeded=()
+    failed=()
+
+    pull_repo() {
+        local label="$1"
+        local dir="$2"
+        echo "=== Pulling: $label ==="
+        if git -C "$dir" pull --ff-only; then
+            succeeded+=("$label")
+        else
+            failed+=("$label")
+        fi
+        echo ""
+    }
+
+    if [ -d ".git" ]; then
+        pull_repo "workspace" "."
+    fi
+
+    for dir in {{git_repos}}; do
+        if [ -d "$dir/.git" ]; then
+            pull_repo "$dir" "$dir"
+        fi
+    done
+
+    echo "=== Pull Summary ==="
+    if [ ${#succeeded[@]} -gt 0 ]; then
+        echo "✓ Succeeded (${#succeeded[@]}): ${succeeded[*]}"
+    else
+        echo "✓ Succeeded (0)"
+    fi
+    if [ ${#failed[@]} -gt 0 ]; then
+        echo "✗ Failed (${#failed[@]}): ${failed[*]}" >&2
+        exit 1
+    fi
+    echo "✗ Failed (0)"
