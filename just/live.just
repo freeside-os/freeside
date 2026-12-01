@@ -103,6 +103,212 @@ update-uki:
     MTOOLS_SKIP_CHECK=1 mcopy -i build/disk.img@@1048576 "$EFI_FILE" ::EFI/Linux/freeside.efi
     echo "=== [live] UKI update complete! ==="
 
+# Inspect a disk image (GPT, FAT32 ESP, LUKS2 header, and decrypted Btrfs subvolumes) strictly read-only
+inspect action="summary" path="/" subvol="@usr_gen0" passphrase="" image="build/disk.img":
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    ACTION="{{action}}"
+    REQ_PATH="{{path}}"
+    SUBVOL="{{subvol}}"
+    PASSPHRASE="{{passphrase}}"
+    IMAGE="{{image}}"
+
+    if [ ! -f "$IMAGE" ]; then
+        echo "Error: Disk image not found: $IMAGE" >&2
+        exit 1
+    fi
+
+    case "$REQ_PATH" in
+        ..|../*|*/../*|*/..)
+            echo "Error: Invalid path '$REQ_PATH' (path traversal '..' is not allowed)." >&2
+            exit 1
+            ;;
+    esac
+
+    PASS="$PASSPHRASE"
+    if [ -z "$PASS" ]; then
+        PASS="${LUKS_PASSPHRASE:-}"
+    fi
+    MAPPER_NAME="freeside_inspect_$$"
+    LOOP_DEV=""
+    LUKS_PART=""
+    MNT_DIR=""
+    LUKS_OPENED=0
+
+    cleanup() {
+        set +e
+        if [ -n "$MNT_DIR" ] && mountpoint -q "$MNT_DIR" 2>/dev/null; then
+            sudo -n umount "$MNT_DIR" >/dev/null 2>&1 || true
+        fi
+        if [ "$LUKS_OPENED" -eq 1 ]; then
+            sudo -n cryptsetup close "$MAPPER_NAME" >/dev/null 2>&1 || true
+        fi
+        if [ -n "$LOOP_DEV" ]; then
+            sudo -n losetup -d "$LOOP_DEV" >/dev/null 2>&1 || true
+        fi
+        if [ -n "$MNT_DIR" ] && [ -d "$MNT_DIR" ]; then
+            rmdir "$MNT_DIR" >/dev/null 2>&1 || true
+        fi
+    }
+    trap cleanup EXIT INT TERM
+
+    get_esp_offset() {
+        local start_sector
+        start_sector="$(sfdisk -d "$IMAGE" 2>/dev/null | awk -F'start=|,' '/1[[:space:]]*:/ {gsub(/[[:space:]]/, "", $2); print $2; exit}' || true)"
+        if [[ "$start_sector" =~ ^[0-9]+$ ]] && [ "$start_sector" -gt 0 ]; then
+            echo $((start_sector * 512))
+        else
+            echo 1048576
+        fi
+    }
+
+    require_sudo() {
+        if ! sudo -n true 2>/dev/null; then
+            echo "Error: Passwordless sudo (sudo -n) is required for LUKS2/Btrfs inspection." >&2
+            echo "Note: Rootless actions 'esp-ls' and 'esp-cat' work without sudo." >&2
+            echo "" >&2
+            echo "To enable passwordless sudo for inspection, add a minimal /etc/sudoers.d/freeside-inspect:" >&2
+            echo "  <user> ALL=(root) NOPASSWD: /usr/sbin/losetup, /usr/sbin/cryptsetup, /usr/bin/mount, /usr/bin/umount, /usr/bin/btrfs" >&2
+            exit 1
+        fi
+    }
+
+    attach_loop_and_find_luks() {
+        LOOP_DEV="$(sudo -n losetup --read-only --partscan --find --show "$IMAGE")"
+        if [ -b "${LOOP_DEV}p2" ] && sudo -n cryptsetup isLuks "${LOOP_DEV}p2" 2>/dev/null; then
+            LUKS_PART="${LOOP_DEV}p2"
+            return 0
+        fi
+        for part in "${LOOP_DEV}p"*; do
+            if [ -b "$part" ] && sudo -n cryptsetup isLuks "$part" 2>/dev/null; then
+                LUKS_PART="$part"
+                return 0
+            fi
+        done
+        echo "Error: No LUKS2 partition found on $IMAGE ($LOOP_DEV)." >&2
+        return 1
+    }
+
+    open_luks_and_mount() {
+        local luks_part="$1"
+        local target_subvol="$2"
+        if [ -z "$PASS" ]; then
+            echo "Error: Passphrase required for '$ACTION'. Pass passphrase=... or set LUKS_PASSPHRASE." >&2
+            exit 1
+        fi
+        printf '%s' "$PASS" | sudo -n cryptsetup open --readonly --key-file=- "$luks_part" "$MAPPER_NAME"
+        LUKS_OPENED=1
+
+        MNT_DIR="$(mktemp -d)"
+        local mount_opts="ro,norecovery"
+        if [ "$target_subvol" != "default" ] && [ -n "$target_subvol" ]; then
+            mount_opts="ro,norecovery,subvol=${target_subvol}"
+        fi
+
+        if ! sudo -n mount -o "$mount_opts" "/dev/mapper/${MAPPER_NAME}" "$MNT_DIR" 2>/dev/null; then
+            local fallback_opts="ro"
+            if [ "$target_subvol" != "default" ] && [ -n "$target_subvol" ]; then
+                fallback_opts="ro,subvol=${target_subvol}"
+            fi
+            sudo -n mount -o "$fallback_opts" "/dev/mapper/${MAPPER_NAME}" "$MNT_DIR"
+        fi
+    }
+
+    case "$ACTION" in
+        esp-ls)
+            ESP_OFFSET="$(get_esp_offset)"
+            MTOOLS_SKIP_CHECK=1 mdir -i "${IMAGE}@@${ESP_OFFSET}" "::${REQ_PATH#/}"
+            ;;
+        esp-cat)
+            ESP_OFFSET="$(get_esp_offset)"
+            TMP_OUT="$(MTOOLS_SKIP_CHECK=1 mtype -i "${IMAGE}@@${ESP_OFFSET}" "::${REQ_PATH#/}")"
+            TOTAL_LINES="$(printf '%s\n' "$TMP_OUT" | wc -l)"
+            printf '%s\n' "$TMP_OUT" | head -n 400
+            if [ "$TOTAL_LINES" -gt 400 ]; then
+                echo "... [truncated: showing 400 of ${TOTAL_LINES} lines]"
+            fi
+            ;;
+        luks-dump)
+            require_sudo
+            attach_loop_and_find_luks
+            sudo -n cryptsetup luksDump "$LUKS_PART"
+            ;;
+        summary)
+            echo "=== [inspect] Partition Table ($IMAGE) ==="
+            sfdisk -l "$IMAGE"
+            echo ""
+            echo "=== [inspect] FAT32 ESP Listing ==="
+            ESP_OFFSET="$(get_esp_offset)"
+            MTOOLS_SKIP_CHECK=1 mdir -i "${IMAGE}@@${ESP_OFFSET}" "::/EFI" 2>/dev/null \
+                || MTOOLS_SKIP_CHECK=1 mdir -i "${IMAGE}@@${ESP_OFFSET}" "::/"
+            echo ""
+            if sudo -n true 2>/dev/null; then
+                echo "=== [inspect] LUKS2 Header ==="
+                attach_loop_and_find_luks
+                sudo -n cryptsetup luksDump "$LUKS_PART"
+                if [ -n "$PASS" ]; then
+                    echo ""
+                    echo "=== [inspect] Btrfs Subvolumes ==="
+                    open_luks_and_mount "$LUKS_PART" "default"
+                    sudo -n btrfs subvolume list "$MNT_DIR"
+                    echo ""
+                    echo "=== [inspect] Default Subvolume ==="
+                    sudo -n btrfs subvolume get-default "$MNT_DIR"
+                    echo ""
+                    echo "=== [inspect] Key Root Metadata ==="
+                    for meta in /etc/os-release /etc/fstab /etc/crypttab; do
+                        for base in "$MNT_DIR" "${MNT_DIR}/@usr_gen0"; do
+                            if [ -f "${base}${meta}" ]; then
+                                echo "--- ${meta} ---"
+                                head -n 50 "${base}${meta}"
+                                break
+                            fi
+                        done
+                    done
+                else
+                    echo ""
+                    echo "=== [inspect] Btrfs Subvolumes (skipped: no passphrase / LUKS_PASSPHRASE) ==="
+                fi
+            else
+                echo "=== [inspect] LUKS2 / Btrfs (skipped: passwordless sudo not available) ==="
+            fi
+            ;;
+        ls)
+            require_sudo
+            attach_loop_and_find_luks
+            open_luks_and_mount "$LUKS_PART" "$SUBVOL"
+            TARGET="${MNT_DIR}/${REQ_PATH#/}"
+            ls -la "$TARGET"
+            ;;
+        cat)
+            require_sudo
+            attach_loop_and_find_luks
+            open_luks_and_mount "$LUKS_PART" "$SUBVOL"
+            TARGET="${MNT_DIR}/${REQ_PATH#/}"
+            if [ ! -f "$TARGET" ]; then
+                echo "Error: File not found in subvol '$SUBVOL': $REQ_PATH" >&2
+                exit 1
+            fi
+            TOTAL_LINES="$(wc -l < "$TARGET")"
+            head -n 400 "$TARGET"
+            if [ "$TOTAL_LINES" -gt 400 ]; then
+                echo "... [truncated: showing 400 of ${TOTAL_LINES} lines]"
+            fi
+            ;;
+        find)
+            require_sudo
+            attach_loop_and_find_luks
+            open_luks_and_mount "$LUKS_PART" "$SUBVOL"
+            TARGET="${MNT_DIR}/${REQ_PATH#/}"
+            find "$TARGET" -maxdepth 4 | head -n 200
+            ;;
+        *)
+            echo "Usage: just live::inspect action=<summary|esp-ls|esp-cat|luks-dump|ls|cat|find> [path=/] [subvol=@usr_gen0] [passphrase=...] [image=build/disk.img]" >&2
+            exit 1
+            ;;
+    esac
+
 # Clean live build artifacts and virtual disk image
 clean:
     @echo "=== [live] Cleaning live build artifacts ==="
