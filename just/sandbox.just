@@ -40,9 +40,10 @@ shell:
 
 alias run := shell
 
-# Purge active build sandbox directory
+# Purge active build sandbox directory and metadata
 clean:
     @echo "=== [sandbox] Purging active build sandbox ==="
     sudo rm -rf build/sandbox
+    @rm -f build/meta/sandbox-info.toml
 
 alias purge := clean

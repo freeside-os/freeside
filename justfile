@@ -31,6 +31,7 @@ alias clean := sys::clean
 alias build-straylight := straylight::build
 alias build-installer := installer::build
 alias build-sandbox := sandbox::build
+alias build-status := sys::status
 alias status := git::status
 
 # Run test suites across all core subprojects

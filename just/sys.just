@@ -10,6 +10,11 @@ keep_sandbox := "false"
 setup *args="":
     @./setup.sh {{args}}
 
+# Show freshness status of packages, compiler sandbox, and live ISO image
+status *args="":
+    {{ ensure_artifact("build/fstools", "fstools::build") }}
+    build/fstools status {{args}}
+
 # Clean all subprojects and local build workspaces recursively
 clean:
     @echo "=== [Root Coordinator] Cleaning Multi-Repo Workspace ==="

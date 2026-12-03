@@ -33,6 +33,7 @@ build:
         --groups base --groups system
 
     sudo chown "$(id -u):$(id -g)" build/freeside-live.iso
+    if [ -f build/meta/live-info.toml ]; then sudo chown "$(id -u):$(id -g)" build/meta/live-info.toml; fi
     echo "=== [live] Live ISO ready at build/freeside-live.iso ==="
 
 # Run the live CD ISO image inside QEMU, booting from USB thumbdrive
@@ -314,3 +315,4 @@ clean:
     @echo "=== [live] Cleaning live build artifacts ==="
     @rm -rf build/freeside-live.iso
     @rm -rf build/disk.img
+    @rm -f build/meta/live-info.toml

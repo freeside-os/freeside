@@ -30,6 +30,14 @@ build-dependents pkg_name:
 
 alias dependents := build-dependents
 
+# Recompile all stale packages and their built dependents inside a single sandbox
+build-stale:
+    {{ ensure_artifact("build/straylight", "straylight::build") }}
+    {{ ensure_artifact("build/fstools", "fstools::build") }}
+    sudo -E build/straylight build --stale {{flags}}
+
+alias stale := build-stale
+
 # Create a new package skeleton in packages/<pkg_name>
 create pkg_name version="1.0.0" group="extra" description="":
     {{ ensure_artifact("build/fstools", "fstools::build") }}
@@ -65,6 +73,11 @@ resolve-dependents pkg_name:
     {{ ensure_artifact("build/fstools", "fstools::build") }}
     build/fstools pkg resolve --dependents "{{pkg_name}}"
 
+# Resolve topological build order for all stale packages and their built dependents
+resolve-stale:
+    {{ ensure_artifact("build/fstools", "fstools::build") }}
+    build/fstools pkg resolve --stale
+
 # List packages and package groups
 list group="":
     {{ ensure_artifact("build/fstools", "fstools::build") }}
@@ -90,7 +103,12 @@ logs pkg_name tail="120":
     {{ ensure_artifact("build/fstools", "fstools::build") }}
     build/fstools pkg logs "{{pkg_name}}" --tail "{{tail}}"
 
+# Populate build/meta/packages-info.toml from existing compiled tarballs
+init-meta *args="":
+    {{ ensure_artifact("build/fstools", "fstools::build") }}
+    build/fstools pkg init-meta {{args}}
+
 # Clean compiled user-space packages
 clean:
     @echo "=== [Root Coordinator] Purging compiled user-space packages ==="
-    sudo rm -rf build/packages
+    sudo rm -rf build/packages build/meta/packages-info.toml
