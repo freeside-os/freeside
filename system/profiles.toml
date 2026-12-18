@@ -1,0 +1,16 @@
+[profiles.core]
+description = "Minimal bootable Freeside OS core system"
+groups = ["base", "system"]
+packages = ["linux-modules"]
+
+[profiles.server]
+description = "Headless server with containers, shells, and network diagnostics"
+inherits = "core"
+groups = ["server"]
+packages = ["openssh"]
+
+[profiles.dev]
+description = "Self-hosting Freeside development workstation"
+inherits = "server"
+groups = ["builder"]
+packages = []

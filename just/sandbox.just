@@ -22,11 +22,14 @@ shell:
         exit 1
     fi
     
+    mkdir -p build/meta build/logs build/workspace build/packages
     echo "=== [sandbox] Entering sandbox (interactive bash shell) ==="
     sudo systemd-nspawn \
         -D build/sandbox \
-        --bind "$(pwd)/packages:/workspace/packages" \
-        --bind "$(pwd)/build:/workspace/build" \
+        --bind-ro "$(pwd)/packages:/workspace/packages" \
+        --bind "$(pwd)/build/meta:/workspace/build/meta" \
+        --bind "$(pwd)/build/logs:/workspace/build/logs" \
+        --bind "$(pwd)/build/workspace:/workspace/build/workspace" \
         --bind "$(pwd)/build/packages:/workspace/packages_output" \
         --as-pid2 \
         --register=no \

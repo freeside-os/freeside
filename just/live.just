@@ -99,13 +99,17 @@ update-uki:
         exit 1
     fi
 
-    echo "=== [live] Updating build/disk.img ESP (::EFI/Linux/freeside.efi) ==="
-    MTOOLS_SKIP_CHECK=1 mdel -i build/disk.img@@1048576 ::EFI/Linux/freeside.efi 2>/dev/null || true
-    MTOOLS_SKIP_CHECK=1 mcopy -i build/disk.img@@1048576 "$EFI_FILE" ::EFI/Linux/freeside.efi
+    UKI_BASENAME="$(basename "$EFI_FILE")"
+    echo "=== [live] Updating build/disk.img ESP (::EFI/freeside/${UKI_BASENAME} & ::EFI/BOOT/BOOTX64.EFI) ==="
+    MTOOLS_SKIP_CHECK=1 mmd -i build/disk.img@@1048576 ::EFI/freeside 2>/dev/null || true
+    MTOOLS_SKIP_CHECK=1 mdel -i build/disk.img@@1048576 "::EFI/freeside/${UKI_BASENAME}" 2>/dev/null || true
+    MTOOLS_SKIP_CHECK=1 mcopy -i build/disk.img@@1048576 "$EFI_FILE" "::EFI/freeside/${UKI_BASENAME}"
+    MTOOLS_SKIP_CHECK=1 mdel -i build/disk.img@@1048576 ::EFI/BOOT/BOOTX64.EFI 2>/dev/null || true
+    MTOOLS_SKIP_CHECK=1 mcopy -i build/disk.img@@1048576 "$EFI_FILE" ::EFI/BOOT/BOOTX64.EFI
     echo "=== [live] UKI update complete! ==="
 
 # Inspect a disk image (GPT, FAT32 ESP, LUKS2 header, and decrypted Btrfs subvolumes) strictly read-only
-inspect action="summary" path="/" subvol="@usr_gen0" passphrase="" image="build/disk.img":
+inspect action="summary" path="/" subvol="@rootfs_gen0" passphrase="" image="build/disk.img":
     #!/usr/bin/env bash
     set -euo pipefail
 
@@ -259,7 +263,7 @@ inspect action="summary" path="/" subvol="@usr_gen0" passphrase="" image="build/
                     echo ""
                     echo "=== [inspect] Key Root Metadata ==="
                     for meta in /etc/os-release /etc/fstab /etc/crypttab; do
-                        for base in "$MNT_DIR" "${MNT_DIR}/@usr_gen0"; do
+                        for base in "$MNT_DIR" "${MNT_DIR}/@rootfs_gen0"; do
                             if [ -f "${base}${meta}" ]; then
                                 echo "--- ${meta} ---"
                                 head -n 50 "${base}${meta}"
@@ -305,7 +309,7 @@ inspect action="summary" path="/" subvol="@usr_gen0" passphrase="" image="build/
             find "$TARGET" -maxdepth 4 | head -n 200
             ;;
         *)
-            echo "Usage: just live::inspect action=<summary|esp-ls|esp-cat|luks-dump|ls|cat|find> [path=/] [subvol=@usr_gen0] [passphrase=...] [image=build/disk.img]" >&2
+            echo "Usage: just live::inspect action=<summary|esp-ls|esp-cat|luks-dump|ls|cat|find> [path=/] [subvol=@rootfs_gen0] [passphrase=...] [image=build/disk.img]" >&2
             exit 1
             ;;
     esac
