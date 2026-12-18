@@ -20,7 +20,7 @@ build:
     {{ ensure_artifact("build/freeside-install", "installer::build") }}
 
     echo "=== [live] Building live-image group dependencies ==="
-    sudo -E build/straylight build --group live-image
+    sudo -E build/straylight pkg build --group live-image
 
     echo "=== [live] Assembling Live ISO ==="
     sudo env \

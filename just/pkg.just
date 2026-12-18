@@ -12,13 +12,13 @@ flags := if keep_sandbox == "true" { "--keep-sandbox" } else { "" }
 build pkg_name:
     {{ ensure_artifact("build/straylight", "straylight::build") }}
     {{ ensure_artifact("build/fstools", "fstools::build") }}
-    sudo -E build/straylight build --pkg "{{pkg_name}}" {{flags}}
+    sudo -E build/straylight pkg build --pkg "{{pkg_name}}" {{flags}}
 
 # Compile all user-space packages belonging to a specific group inside a single sandbox
 build-group group_name:
     {{ ensure_artifact("build/straylight", "straylight::build") }}
     {{ ensure_artifact("build/fstools", "fstools::build") }}
-    sudo -E build/straylight build --group "{{group_name}}" {{flags}}
+    sudo -E build/straylight pkg build --group "{{group_name}}" {{flags}}
 
 alias group := build-group
 
@@ -26,7 +26,7 @@ alias group := build-group
 build-dependents pkg_name:
     {{ ensure_artifact("build/straylight", "straylight::build") }}
     {{ ensure_artifact("build/fstools", "fstools::build") }}
-    sudo -E build/straylight build --dependents "{{pkg_name}}" {{flags}}
+    sudo -E build/straylight pkg build --dependents "{{pkg_name}}" {{flags}}
 
 alias dependents := build-dependents
 
@@ -34,7 +34,7 @@ alias dependents := build-dependents
 build-stale:
     {{ ensure_artifact("build/straylight", "straylight::build") }}
     {{ ensure_artifact("build/fstools", "fstools::build") }}
-    sudo -E build/straylight build --stale {{flags}}
+    sudo -E build/straylight pkg build --stale {{flags}}
 
 alias stale := build-stale
 
