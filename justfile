@@ -34,6 +34,14 @@ alias build-sandbox := sandbox::build
 alias build-status := sys::status
 alias status := git::status
 
+# Unconditionally rebuild all host developer tools (straylight, installer, fstools)
+build-tools:
+    @echo "=== Building all host tools (straylight, installer, fstools) ==="
+    just straylight::build
+    just installer::build
+    just fstools::build
+    @echo "=== All host tools built successfully! ==="
+
 # Run test suites across all core subprojects
 test-all:
     @echo "=== Running all subproject test suites ==="

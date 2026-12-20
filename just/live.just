@@ -50,6 +50,7 @@ run:
         -device qemu-xhci,id=xhci \
         -drive file=build/freeside-live.iso,id=usbkey,format=raw,if=none \
         -device usb-storage,bus=xhci.0,drive=usbkey,removable=on,bootindex=1 \
+        -nic user,model=virtio-net-pci \
         -nographic -serial mon:stdio
 
 # Boot the installed system (build/disk.img) inside QEMU directly (bypassing USB live media)
@@ -62,6 +63,7 @@ boot-system:
         -device ahci,id=sata \
         -drive file=build/disk.img,id=primary_disk,format=raw,if=none \
         -device ide-hd,bus=sata.0,drive=primary_disk,bootindex=1 \
+        -nic user,model=virtio-net-pci \
         -nographic -serial mon:stdio
 
 alias boot := boot-system
