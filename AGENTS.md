@@ -53,13 +53,11 @@ freeside/                        # Local Workspace Root (git@github.com:freeside
 * **Modular Docs Hierarchy:** Keep documentation organized under `docs/`: `specifications/` (blueprints), `guides/` (workflows), `reference/` (schemas).
 
 ### 4.2 Local Compilation Commands
-1. **Bootstrap Sandbox:** `just bootstrap::build-sandbox` (Generates `build/bootstrap/sandbox-root.tgz`; copy to `build/sandbox-root.tgz`).
-2. **Straylight CLI:** `just straylight::build` (Outputs binary to `build/straylight`).
-3. **Build Package:** Run `straylight` with root privileges:
-   ```bash
-   STRAYLIGHT_PACKAGES_ROOT="$(pwd)/packages" STRAYLIGHT_BUILDER_ROOT="$(pwd)/build" STRAYLIGHT_BUILDER_OUTPUT_ROOT="$(pwd)/build/packages" sudo -E build/straylight build --pkg <package-name>
-   ```
-   *Reference:* See [Live Image Build Guide](docs/guides/live_image_build.md) for full image creation details.
+1. **Check Workspace Freshness:** `./fsdev status` (Shows host tools, packages, sandbox, and Live ISO freshness).
+2. **Build Host Tools:** `./fsdev build tools` (or `./fsdev build straylight`, `./fsdev build fstools`, `./fsdev build installer`).
+3. **Bootstrap Sandbox:** `./fsdev sandbox build` (Rebuilds stale `base`/`builder` packages if needed and assembles `build/sandbox-root.tgz`).
+4. **Build Package:** `./fsdev pkg build <package-name>` (or `sudo -E build/straylight pkg build --pkg <package-name>` directly).
+   *Reference:* See [Live Image Build Guide](docs/guides/live_image_build.md) and [fsdev Specification](docs/specifications/fsdev.md).
 
 ### 4.3 Package Recipe Standards & Wintermute Agent
 * **Use Wintermute for Package Maintenance:** Do not write or patch recipes manually from scratch. Use the `wintermute` packaging agent for `create`, `fix`, `import`, `upgrade`, `review`, and `security_audit`. See [Wintermute Guide](docs/guides/wintermute.md).

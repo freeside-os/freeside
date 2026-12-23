@@ -37,11 +37,11 @@ curl -fsSL https://raw.githubusercontent.com/freeside-os/freeside/main/setup.sh 
 ### Local Bootstrapping (Existing Clone)
 If you already cloned this repository:
 ```bash
-just setup
+./fsdev setup
 ```
 By default, the stage0/stage1 `bootstrap` repository is omitted. To include the `bootstrap` repository:
 ```bash
-just setup --include-bootstrap
+./fsdev setup --include-bootstrap
 # Or directly:
 ./setup.sh --include-bootstrap
 ```
@@ -76,39 +76,27 @@ Freeside OS bootstrapping is a two-stage process:
   ```
 
 * **Stage 1: Pure Sandbox Recompilation & Assembly**
-  To rebuild the base and builder packages inside the isolated Freeside sandbox and assemble a pure environment:
+  To rebuild stale `base` and `builder` packages inside the isolated Freeside sandbox and assemble a pure environment:
   ```bash
-  just sandbox::build       # Or use aliases: just build-sandbox / just sys::build-sandbox
+  ./fsdev sandbox build
   ```
   This assembles the compiled `base` and `builder` packages into the final, pure `build/sandbox-root.tgz`.
-  *(To skip cleaning the existing `build/sandbox` directory during package builds, pass the `keep_sandbox=true` variable: `just keep_sandbox=true pkg::build <package-name>`)*
 
-### 2. Build the Straylight CLI
-To build the `straylight` package manager CLI:
+### 2. Build Host Developer Tools
 From the root of the monorepo, execute:
 ```bash
-just straylight::build    # Or use alias: just build-straylight
+./fsdev build tools       # Or: ./fsdev build straylight
 ```
-This compiles the Rust binary and copies it to `build/straylight`.
+This compiles the host tools (`straylight`, `fstools`, `installer`) into `build/` and syncs their package manifest checksums.
 
-### 3. Running Straylight Build
-You can use `straylight` to compile packages:
+### 3. Running Package & Live ISO Builds
+Use `./fsdev` to plan and build only stale targets:
 ```bash
-STRAYLIGHT_PACKAGES_ROOT="$(pwd)/packages" \
-STRAYLIGHT_BUILDER_ROOT="$(pwd)/build" \
-STRAYLIGHT_BUILDER_OUTPUT_ROOT="$(pwd)/build/packages" \
-sudo -E build/straylight build --pkg <package-name>
+./fsdev status            # Inspect freshness across host tools, packages, sandbox, and Live ISO
+./fsdev plan live         # Preview minimal DAG rebuild plan
+./fsdev pkg build <name>  # Build a package inside systemd-nspawn (supports --keep-sandbox)
+./fsdev live run          # Build stale artifacts and boot QEMU (--installed boots disk directly)
 ```
-* By default, the temporary build workspaces are located under `build/workspace/`.
-* The successfully built package tarball is saved under the central directory `build/packages/`.
-* **Incremental Builds / Debugging**: You can keep the build sandbox and workspace directories to speed up iterative recompilation by passing the `keep_sandbox=true` flag via `just`:
-  ```bash
-  just keep_sandbox=true build <package-name>
-  ```
-  Or by passing the `--keep-sandbox` flag directly to straylight:
-  ```bash
-  sudo -E build/straylight build --pkg <package-name> --keep-sandbox
-  ```
 
 ### 4. Output Artifacts
 Once completed, the final package will be created in:
@@ -117,14 +105,10 @@ Once completed, the final package will be created in:
 * **Compiled User-space Packages**: `build/packages/`
 
 ### 5. Cleaning the Workspace
-To purge transient workspaces, Cargo target directories, build cache, and intermediate build directories (excluding compiled packages):
+To purge transient host tool caches and intermediate build directories:
 ```bash
-just sys::clean           # Or use alias: just clean
-```
-
-To purge compiled user-space packages:
-```bash
-just pkg::clean           # Or use alias: just clean-packages
+./fsdev clean
+./fsdev live clean
 ```
 
 ---
