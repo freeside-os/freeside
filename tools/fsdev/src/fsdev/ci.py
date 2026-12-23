@@ -18,7 +18,7 @@ def _run_step(cmd: list[str], cwd: Path, label: str) -> None:
     env.pop("VIRTUAL_ENV", None)
     proc = subprocess.run(cmd, cwd=str(cwd), env=env)
     if proc.returncode != 0:
-        raise RuntimeError(f"{label} failed (exit {proc.returncode}): {' '.join(cmd)}")
+        raise RuntimeError(f"{label} failed (exit {proc.returncode})")
 
 
 def check_no_file_links(path: Path) -> None:

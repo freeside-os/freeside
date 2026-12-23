@@ -9,7 +9,7 @@ dependencies = [
 ]
 
 [project.scripts]
-fsdev = "fsdev.cli:main"
+fsdev = "fsdev.cli:cli_entry"
 
 [dependency-groups]
 test = ["pytest>=8.0", "pytest-cov"]

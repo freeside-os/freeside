@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
+import sys
 from pathlib import Path
+from typing import Callable
 
 import click
 
@@ -182,43 +185,86 @@ def clean_cmd(ctx: click.Context) -> None:
 # Lint / Test / CI
 # ---------------------------------------------------------------------------
 
+def _run_targets(
+    op_name: str,
+    targets: list[tuple[object, Path]],
+    runner: Callable[[object, Path], None],
+    *,
+    fail_fast: bool = False,
+) -> None:
+    if len(targets) <= 1 or fail_fast:
+        for rc, rdir in targets:
+            runner(rc, rdir)
+        return
+
+    passed: list[str] = []
+    failed: list[tuple[str, str]] = []
+    for rc, rdir in targets:
+        name = getattr(rc, "name", rdir.name)
+        try:
+            runner(rc, rdir)
+            passed.append(name)
+        except Exception as exc:
+            click.secho(f"✗ {name}: {exc}", fg="red", err=True)
+            failed.append((name, str(exc)))
+
+    click.echo("")
+    click.echo(f"=== {op_name} Summary ===")
+    click.secho(
+        f"✓ Passed ({len(passed)}): {', '.join(passed) if passed else 'none'}",
+        fg="green",
+    )
+    if failed:
+        click.secho(
+            f"✗ Failed ({len(failed)}): {', '.join(n for n, _ in failed)}",
+            fg="red",
+            err=True,
+        )
+        for name, msg in failed:
+            click.echo(f"  - {name}: {msg}", err=True)
+        raise SystemExit(1)
+
+
 @main.command(name="lint")
 @click.argument("repo", required=False)
 @click.option("--all", "all_repos", is_flag=True, help="Run lint across all workspace repos.")
 @click.option("--path", type=click.Path(path_type=Path), default=None, help="Explicit repo directory path.")
+@click.option("--fail-fast", is_flag=True, help="Stop on first failing repository.")
 @click.pass_context
 @tool_meta(read_only=True, affected_repos=(), agent_allowed=True)
-def lint_cmd(ctx: click.Context, repo: str | None, all_repos: bool, path: Path | None) -> None:
+def lint_cmd(ctx: click.Context, repo: str | None, all_repos: bool, path: Path | None, fail_fast: bool) -> None:
     """Run linter checks for a repo, --all, or --path."""
     cfg = ctx.obj.get("CFG")
-    for rc, rdir in resolve_ci_targets(cfg, repo=repo, all_repos=all_repos, path=path):
-        run_lint(rc, rdir, cfg=cfg)
+    targets = resolve_ci_targets(cfg, repo=repo, all_repos=all_repos, path=path)
+    _run_targets("Lint", targets, lambda rc, rdir: run_lint(rc, rdir, cfg=cfg), fail_fast=fail_fast)
 
 
 @main.command(name="test")
 @click.argument("repo", required=False)
 @click.option("--all", "all_repos", is_flag=True, help="Run test suites across all workspace repos.")
 @click.option("--path", type=click.Path(path_type=Path), default=None, help="Explicit repo directory path.")
+@click.option("--fail-fast", is_flag=True, help="Stop on first failing repository.")
 @click.pass_context
 @tool_meta(read_only=True, affected_repos=(), agent_allowed=True)
-def test_cmd(ctx: click.Context, repo: str | None, all_repos: bool, path: Path | None) -> None:
+def test_cmd(ctx: click.Context, repo: str | None, all_repos: bool, path: Path | None, fail_fast: bool) -> None:
     """Run unit/integration tests for a repo, --all, or --path."""
     cfg = ctx.obj.get("CFG")
-    for rc, rdir in resolve_ci_targets(cfg, repo=repo, all_repos=all_repos, path=path):
-        run_test(rc, rdir)
+    targets = resolve_ci_targets(cfg, repo=repo, all_repos=all_repos, path=path)
+    _run_targets("Test", targets, lambda rc, rdir: run_test(rc, rdir), fail_fast=fail_fast)
 
 
 @main.command(name="ci")
 @click.argument("repo", required=False)
 @click.option("--all", "all_repos", is_flag=True, help="Run CI checks across all workspace repos.")
 @click.option("--path", type=click.Path(path_type=Path), default=None, help="Explicit repo directory path.")
+@click.option("--fail-fast", is_flag=True, help="Stop on first failing repository.")
 @click.pass_context
 @tool_meta(read_only=True, affected_repos=(), agent_allowed=True)
-def ci_cmd(ctx: click.Context, repo: str | None, all_repos: bool, path: Path | None) -> None:
+def ci_cmd(ctx: click.Context, repo: str | None, all_repos: bool, path: Path | None, fail_fast: bool) -> None:
     """Run full CI verification (lint + test) for a repo, --all, or --path."""
     cfg = ctx.obj.get("CFG")
-    for rc, rdir in resolve_ci_targets(cfg, repo=repo, all_repos=all_repos, path=path):
-        run_ci(rc, rdir, cfg=cfg)
+    targets = resolve_ci_targets(cfg, repo=repo, all_repos=all_repos, path=path)
+    _run_targets("CI", targets, lambda rc, rdir: run_ci(rc, rdir, cfg=cfg), fail_fast=fail_fast)
 
 
 # ---------------------------------------------------------------------------
@@ -552,5 +598,25 @@ def git_tag_cmd(ctx: click.Context, tag_name: str) -> None:
     git_tag(_require_cfg(ctx), tag_name)
 
 
+def cli_entry(args: list[str] | None = None) -> None:
+    """Top-level CLI entrypoint suppressing raw tracebacks for operational errors."""
+    try:
+        main.main(args=args, prog_name="fsdev", standalone_mode=False)
+    except click.ClickException as exc:
+        exc.show()
+        sys.exit(exc.exit_code)
+    except click.Abort:
+        click.secho("Aborted.", fg="yellow", err=True)
+        sys.exit(1)
+    except SystemExit:
+        raise
+    except (RuntimeError, FileNotFoundError, ValueError, KeyError, subprocess.CalledProcessError) as exc:
+        if os.environ.get("FSDEV_DEBUG") == "1":
+            raise
+        click.secho(f"Error: {exc}", fg="red", err=True)
+        rc = getattr(exc, "returncode", 1)
+        sys.exit(rc if isinstance(rc, int) and rc != 0 else 1)
+
+
 if __name__ == "__main__":
-    main(obj={})
+    cli_entry()
