@@ -157,9 +157,17 @@ def build_cmd(ctx: click.Context, target: str, no_tests: bool) -> None:
 @click.pass_context
 @tool_meta(read_only=False, affected_repos=(), agent_allowed=False)
 def setup_cmd(ctx: click.Context, only: tuple[str, ...], include_bootstrap: bool) -> None:
-    """Bootstrap the workspace by creating build/ and cloning missing repos."""
-    cfg = _require_cfg(ctx)
+    """Bootstrap the workspace by cloning freeside (if needed) and configured sub-repos."""
+    cfg = ctx.obj.get("CFG")
+    if cfg is None:
+        dest = Path.cwd() / "freeside"
+        if not dest.exists():
+            click.echo("--> Cloning workspace configuration into ./freeside...")
+            subprocess.run(["git", "clone", "git@github.com:freeside-os/freeside.git", str(dest)], check=True)
+        cfg = load_config(dest)
     setup_workspace(cfg, only=only, include_bootstrap=include_bootstrap)
+    if (cfg.workspace_root / "fsdev" / "pyproject.toml").is_file():
+        subprocess.run(["uv", "sync", "--project", str(cfg.workspace_root / "fsdev"), "--all-groups"], check=False)
 
 
 @main.command(name="clean")

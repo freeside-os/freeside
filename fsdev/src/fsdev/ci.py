@@ -104,15 +104,15 @@ def resolve_ci_targets(
             for rc in cfg.repos.values():
                 if cfg.repo_dir(rc.name).resolve() == target:
                     return [(rc, target)]
-            if target == (cfg.workspace_root / "tools" / "fsdev").resolve():
-                return [(RepoConfig(name="fsdev", kind="python", path="tools/fsdev", repo="freeside"), target)]
+            if target == (cfg.workspace_root / "fsdev").resolve():
+                return [(RepoConfig(name="fsdev", kind="python", path="fsdev", repo="freeside"), target)]
         return [(detect_single_repo(target), target)]
 
     if cfg is None:
         raise RuntimeError("No freeside.toml found; pass --path <dir> for standalone execution.")
 
     if repo == "fsdev":
-        return [(RepoConfig(name="fsdev", kind="python", path="tools/fsdev", repo="freeside"), cfg.workspace_root / "tools" / "fsdev")]
+        return [(RepoConfig(name="fsdev", kind="python", path="fsdev", repo="freeside"), cfg.workspace_root / "fsdev")]
 
     if all_repos:
         targets: list[tuple[RepoConfig, Path]] = []
@@ -120,9 +120,9 @@ def resolve_ci_targets(
             rdir = cfg.repo_dir(rc.name)
             if rdir.is_dir():
                 targets.append((rc, rdir))
-        fsdev_dir = cfg.workspace_root / "tools" / "fsdev"
+        fsdev_dir = cfg.workspace_root / "fsdev"
         if fsdev_dir.is_dir():
-            targets.append((RepoConfig(name="fsdev", kind="python", path="tools/fsdev", repo="freeside"), fsdev_dir))
+            targets.append((RepoConfig(name="fsdev", kind="python", path="fsdev", repo="freeside"), fsdev_dir))
         return targets
 
     if repo:

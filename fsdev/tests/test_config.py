@@ -81,3 +81,40 @@ def test_detect_single_repo(tmp_path: Path):
     (pkg_dir / "zlib").mkdir(parents=True)
     (pkg_dir / "zlib" / "package.manifest").write_text("", encoding="utf-8")
     assert detect_single_repo(pkg_dir).kind == "packages"
+
+
+def test_setup_workspace_respects_only_and_optional(tmp_path: Path):
+    from unittest.mock import patch
+    from fsdev.git_ops import setup_workspace
+
+    (tmp_path / "freeside.toml").write_text(
+        """
+[workspace]
+org = "freeside-os"
+
+[repos.straylight]
+kind = "rust"
+
+[repos.bootstrap]
+kind = "custom"
+optional = true
+""",
+        encoding="utf-8",
+    )
+    cfg = load_config(tmp_path)
+    cloned: list[str] = []
+
+    def fake_run(cmd, check=False):
+        cloned.append(cmd[2])
+
+    with patch("fsdev.git_ops.subprocess.run", side_effect=fake_run):
+        setup_workspace(cfg)
+        assert cloned == ["git@github.com:freeside-os/straylight.git"]
+
+        cloned.clear()
+        setup_workspace(cfg, include_bootstrap=True)
+        assert len(cloned) == 2
+
+        cloned.clear()
+        setup_workspace(cfg, only=("bootstrap",))
+        assert cloned == ["git@github.com:freeside-os/bootstrap.git"]
