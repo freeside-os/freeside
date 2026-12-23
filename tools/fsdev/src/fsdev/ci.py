@@ -11,8 +11,12 @@ from fsdev.config import FsdevConfig, RepoConfig, detect_single_repo
 
 
 def _run_step(cmd: list[str], cwd: Path, label: str) -> None:
+    import os
+
     click.secho(f"=== [ci] {label}: {' '.join(cmd)} ===", fg="cyan")
-    proc = subprocess.run(cmd, cwd=str(cwd))
+    env = os.environ.copy()
+    env.pop("VIRTUAL_ENV", None)
+    proc = subprocess.run(cmd, cwd=str(cwd), env=env)
     if proc.returncode != 0:
         raise RuntimeError(f"{label} failed (exit {proc.returncode}): {' '.join(cmd)}")
 
@@ -46,7 +50,7 @@ def lint_commands_for(
             ("cargo clippy", ["cargo", "clippy", "--all-targets", "--", "-D", "warnings"]),
         ]
     if kind in ("python", "python-pex"):
-        return [("ruff check", ["uv", "run", "ruff", "check", "."])]
+        return [("ruff check", ["uvx", "ruff", "check", "."])]
     if kind == "packages":
         if cfg and (cfg.build_dir / "fstools").is_file():
             return [("pkg verify", [str(cfg.build_dir / "fstools"), "pkg", "verify", "--all"])]

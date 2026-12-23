@@ -108,7 +108,7 @@ def test_ci_commands_by_kind(tmp_path: Path):
     py_rc = RepoConfig(name="wintermute", kind="python", path="wintermute", repo="wintermute")
     assert [lbl for lbl, _ in lint_commands_for(rust_rc, tmp_path)] == ["cargo fmt", "cargo clippy"]
     assert [lbl for lbl, _ in _test_commands_for(rust_rc)] == ["cargo test"]
-    assert [lbl for lbl, _ in lint_commands_for(py_rc, tmp_path)] == ["ruff check"]
+    assert lint_commands_for(py_rc, tmp_path) == [("ruff check", ["uvx", "ruff", "check", "."])]
     assert [lbl for lbl, _ in _test_commands_for(py_rc)] == ["pytest"]
 
 
