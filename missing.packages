@@ -1,3 +1,9 @@
+# todos
+# - remove all man pages (replace with something else like `tealdeer` - https://docs.tealdeer.org/).
+# - reorganize `/usr/lib/freeside/linux`
+# - straylight-registry: package scanning on upload
+
+
 # system
 
 fwupd
