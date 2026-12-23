@@ -69,7 +69,7 @@ def test_build_lock_rejects_invalid_scope(tmp_path: Path):
 def test_build_cli_argv_with_worktree_hooks(tmp_path: Path):
     cfg = _make_cfg(tmp_path)
     srv = FsdevMcpServer(cfg, fsdev_exe="/usr/bin/fsdev")
-    tool = srv.tools_by_name["fsdev_pkg_verify"]
+    tool = srv.tools_by_name["fsdev_utils_pkg_verify"]
 
     wt = tmp_path / "wt1"
     broot = tmp_path / "wt1_build"
@@ -80,7 +80,7 @@ def test_build_cli_argv_with_worktree_hooks(tmp_path: Path):
         fsdev_exe="/usr/bin/fsdev",
     )
     assert cwd == wt.resolve()
-    assert argv == ["/usr/bin/fsdev", "--non-interactive", "--workspace", str(wt.resolve()), "pkg", "verify", "zlib"]
+    assert argv == ["/usr/bin/fsdev", "--non-interactive", "--workspace", str(wt.resolve()), "utils", "pkg", "verify", "zlib"]
     assert env["FSDEV_NON_INTERACTIVE"] == "1"
     assert env["FSDEV_EXPLICIT_BUILD_ROOT"] == "1"
     assert env["STRAYLIGHT_BUILDER_ROOT"] == str(broot.resolve())
@@ -124,7 +124,7 @@ def test_build_cli_argv_enforces_allowed_roots(tmp_path: Path):
 
     cfg = _make_cfg(ws)
     srv = FsdevMcpServer(cfg, fsdev_exe="/usr/bin/fsdev")
-    tool = srv.tools_by_name["fsdev_pkg_verify"]
+    tool = srv.tools_by_name["fsdev_utils_pkg_verify"]
 
     with pytest.raises(ValueError, match="outside allowed root"):
         build_cli_argv(
@@ -167,9 +167,9 @@ def test_mcp_initialize_tools_list_and_filtering(tmp_path: Path):
         assert writer.lines[0]["result"]["serverInfo"]["name"] == "fsdev"
         tools = writer.lines[1]["result"]["tools"]
         by_name = {t["name"]: t for t in tools}
-        assert "fsdev_pkg_verify" in by_name
-        assert by_name["fsdev_pkg_verify"]["annotations"]["readOnlyHint"] is True
-        assert "_workspace" in by_name["fsdev_pkg_verify"]["inputSchema"]["properties"]
+        assert "fsdev_utils_pkg_verify" in by_name
+        assert by_name["fsdev_utils_pkg_verify"]["annotations"]["readOnlyHint"] is True
+        assert "_workspace" in by_name["fsdev_utils_pkg_verify"]["inputSchema"]["properties"]
         assert "fsdev_run" not in by_name
         assert "fsdev_shell" not in by_name
         assert "fsdev_clean" not in by_name
@@ -207,7 +207,7 @@ def test_mcp_multiplexed_concurrency_and_cancellation(tmp_path: Path):
         await asyncio.wait_for(started.wait(), timeout=2.0)
 
         await srv.handle_message(
-            {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "fsdev_pkg_verify", "arguments": {"pkg_name": "zlib"}}},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "fsdev_utils_pkg_verify", "arguments": {"pkg_name": "zlib"}}},
             writer,  # type: ignore[arg-type]
         )
         await asyncio.wait_for(writer.events[2].wait(), timeout=2.0)

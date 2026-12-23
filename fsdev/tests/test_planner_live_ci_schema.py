@@ -234,12 +234,15 @@ def test_schema_export_flags(tmp_path: Path):
     assert "schema" not in main.commands
     assert "sandbox" not in main.commands
     assert "live" not in main.commands
+    assert "pkg" not in main.commands
+    assert "disk" not in main.commands
+    assert "utils" in main.commands
     assert by_id["status"]["read_only"] is True
-    assert by_id["pkg verify"]["read_only"] is True
+    assert by_id["utils pkg verify"]["read_only"] is True
     assert by_id["build"]["lock_scope"] == "pkg"
     assert by_id["run"]["agent_allowed"] is False
     assert by_id["shell"]["agent_allowed"] is False
     assert by_id["clean"]["agent_allowed"] is False
     assert by_id["git tag"]["agent_allowed"] is False
-    inspect_params = {p["name"] for p in by_id["disk inspect"]["parameters"]}
+    inspect_params = {p["name"] for p in by_id["utils disk inspect"]["parameters"]}
     assert "passphrase" not in inspect_params

@@ -474,10 +474,15 @@ def mcp_cmd(ctx: click.Context, include_all: bool, allow_roots: tuple[Path, ...]
 
 
 # ---------------------------------------------------------------------------
-# Package Authoring & Inspection Toolbox
+# Utilities Group: pkg & disk
 # ---------------------------------------------------------------------------
 
-@main.group(name="pkg")
+@main.group(name="utils")
+def utils_group() -> None:
+    """Domain utilities: package authoring/inspection (pkg) and disk/USB tools (disk)."""
+
+
+@utils_group.group(name="pkg")
 def pkg_group() -> None:
     """Package authoring, linting, dependency resolution, and diagnostics."""
 
@@ -590,7 +595,7 @@ def pkg_logs_cmd(ctx: click.Context, pkg_name: str, tail: int) -> None:
 # Disk / USB Image Toolbox
 # ---------------------------------------------------------------------------
 
-@main.group(name="disk")
+@utils_group.group(name="disk")
 def disk_group() -> None:
     """Inspect or update the configured target disk image / USB drive."""
 
