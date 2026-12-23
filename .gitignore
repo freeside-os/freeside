@@ -1,5 +1,7 @@
 # Ignore build directory containing build outputs and workspaces
 build/
+freeside.local.toml
+tools/fsdev/.venv/
 straylight/target/
 straylight/Cargo.lock
 notes.md

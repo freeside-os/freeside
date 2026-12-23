@@ -1,0 +1,59 @@
+# Freeside OS Workspace Configuration
+# Override locally via gitignored `freeside.local.toml`.
+
+[workspace]
+org = "freeside-os"
+build_dir = "build"
+packages_dir = "packages"
+output_dir = "build/packages"
+
+[repos.straylight]
+kind = "rust"
+binaries = ["straylight", "straylightd", "straylight-registry"]
+package_sync = { pkg = "straylight", mode = "source-tarball", archive = "straylight-1.0.0.tar.gz" }
+
+[repos.fstools]
+kind = "python-pex"
+package_sync = { pkg = "fstools", mode = "binary" }
+
+[repos.installer]
+kind = "python-pex"
+package_sync = { pkg = "freeside-installer", mode = "binary" }
+
+[repos.wintermute]
+kind = "python"
+
+[repos.packages]
+kind = "packages"
+
+[repos.docs]
+kind = "docs"
+
+[repos.github]
+path = ".github"
+repo = ".github"
+kind = "meta"
+
+[repos.bootstrap]
+kind = "custom"
+optional = true
+
+[live]
+iso = "build/freeside-live.iso"
+disk = "build/disk.img"
+disk_size = "10G"
+groups = ["base", "system"]
+
+[live.qemu]
+memory = "2G"
+cpus = 2
+ovmf = "/usr/share/ovmf/x64/OVMF.4m.fd"
+accel = "auto"
+display = "nographic"
+extra_args = []
+
+[live.qemu.network]
+mode = "user"
+model = "virtio-net-pci"
+hostfwd = ["tcp::2222-:22"]
+bridge = ""
