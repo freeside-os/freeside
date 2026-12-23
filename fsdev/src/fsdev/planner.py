@@ -12,6 +12,7 @@ import click
 from fsdev.builder import build_host_repo, run_fstools_cmd, run_straylight_pkg_build
 from fsdev.config import FsdevConfig
 from fsdev.host_meta import evaluate_host_tools_status
+from fsdev.locks import build_lock
 
 
 @dataclass(frozen=True)
@@ -215,34 +216,38 @@ def confirm_and_execute(
         if step.kind == "host_tool":
             build_host_repo(cfg, step.target)
         elif step.kind == "package":
-            run_straylight_pkg_build(cfg, ["--pkg", step.target], keep_sandbox=keep_sandbox)
+            with build_lock(cfg.build_dir, "pkg"):
+                run_straylight_pkg_build(cfg, ["--pkg", step.target], keep_sandbox=keep_sandbox)
         elif step.kind == "package_group":
-            if step.target == "--stale":
-                run_straylight_pkg_build(cfg, ["--stale"], keep_sandbox=keep_sandbox)
-            elif step.target.startswith("--dependents:"):
-                dep = step.target.split(":", 1)[1]
-                run_straylight_pkg_build(cfg, ["--dependents", dep], keep_sandbox=keep_sandbox)
-            else:
-                run_straylight_pkg_build(cfg, ["--group", step.target], keep_sandbox=keep_sandbox)
+            with build_lock(cfg.build_dir, "pkg"):
+                if step.target == "--stale":
+                    run_straylight_pkg_build(cfg, ["--stale"], keep_sandbox=keep_sandbox)
+                elif step.target.startswith("--dependents:"):
+                    dep = step.target.split(":", 1)[1]
+                    run_straylight_pkg_build(cfg, ["--dependents", dep], keep_sandbox=keep_sandbox)
+                else:
+                    run_straylight_pkg_build(cfg, ["--group", step.target], keep_sandbox=keep_sandbox)
         elif step.kind == "sandbox":
-            run_fstools_cmd(cfg, ["sandbox", "build"])
+            with build_lock(cfg.build_dir, "sandbox"):
+                run_fstools_cmd(cfg, ["sandbox", "build"])
         elif step.kind == "live_iso":
-            args = [
-                "image",
-                "build",
-                "--packages-dir",
-                str(cfg.packages_dir),
-                "--build-dir",
-                str(cfg.build_dir),
-                "--output",
-                str(cfg.workspace_root / cfg.live.iso),
-            ]
-            for grp in cfg.live.groups:
-                args.extend(["--groups", grp])
-            run_fstools_cmd(cfg, args, use_sudo=True)
-            iso_path = cfg.workspace_root / cfg.live.iso
-            live_meta = cfg.build_dir / "meta" / "live-info.toml"
-            uid, gid = os.getuid(), os.getgid()
-            for p in (iso_path, live_meta):
-                if p.exists():
-                    os.system(f"sudo chown {uid}:{gid} {str(p)!r} 2>/dev/null || true")
+            with build_lock(cfg.build_dir, "live"):
+                args = [
+                    "image",
+                    "build",
+                    "--packages-dir",
+                    str(cfg.packages_dir),
+                    "--build-dir",
+                    str(cfg.build_dir),
+                    "--output",
+                    str(cfg.workspace_root / cfg.live.iso),
+                ]
+                for grp in cfg.live.groups:
+                    args.extend(["--groups", grp])
+                run_fstools_cmd(cfg, args, use_sudo=True)
+                iso_path = cfg.workspace_root / cfg.live.iso
+                live_meta = cfg.build_dir / "meta" / "live-info.toml"
+                uid, gid = os.getuid(), os.getgid()
+                for p in (iso_path, live_meta):
+                    if p.exists():
+                        os.system(f"sudo chown {uid}:{gid} {str(p)!r} 2>/dev/null || true")

@@ -131,6 +131,18 @@ def schema_cmd(ctx: click.Context, as_json: bool) -> None:
     click.echo(json.dumps(payload, indent=2))
 
 
+@main.command(name="mcp")
+@click.option("--include-all", is_flag=True, help="Expose commands marked agent_allowed=false as well.")
+@click.pass_context
+def mcp_cmd(ctx: click.Context, include_all: bool) -> None:
+    """Start a multiplexed async stdio MCP server for fsdev tools."""
+    import asyncio
+    from fsdev.mcp_server import serve_stdio
+
+    cfg = ctx.obj.get("CFG")
+    asyncio.run(serve_stdio(cfg, include_all=include_all))
+
+
 @main.command(name="build")
 @click.argument("target", default="tools")
 @click.option("--no-tests", is_flag=True, help="Skip cargo test when building Rust host tools.")

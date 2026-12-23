@@ -11,6 +11,7 @@ from pathlib import Path
 
 from fsdev.config import FsdevConfig, read_pyproject_pex_meta
 from fsdev.host_meta import record_host_tool_build
+from fsdev.locks import build_lock
 
 
 def _run(cmd: list[str], *, cwd: Path | None = None, env: dict[str, str] | None = None) -> None:
@@ -51,9 +52,15 @@ def _ensure_build_dir_writable(build_dir: Path) -> None:
 
 def build_host_repo(cfg: FsdevConfig, repo_name: str, *, run_tests: bool = True) -> None:
     """Build a host tool repo (rust or python-pex), copy artifacts to build/, and sync package manifest."""
+    _ensure_build_dir_writable(cfg.build_dir)
+
+    with build_lock(cfg.build_dir, "host"):
+        _build_host_repo_unlocked(cfg, repo_name, run_tests=run_tests)
+
+
+def _build_host_repo_unlocked(cfg: FsdevConfig, repo_name: str, *, run_tests: bool = True) -> None:
     rc = cfg.repos[repo_name]
     repo_dir = cfg.repo_dir(repo_name)
-    _ensure_build_dir_writable(cfg.build_dir)
 
     if rc.kind == "rust":
         if run_tests:

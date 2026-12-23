@@ -59,7 +59,7 @@ def _walk_commands(group: click.Group, prefix: tuple[str, ...] = ()) -> list[dic
     entries: list[dict[str, Any]] = []
     for name in sorted(group.commands.keys()):
         cmd = group.commands[name]
-        if name in ("schema",):
+        if name in ("schema", "mcp"):
             continue
         path = (*prefix, name)
         if isinstance(cmd, click.Group):

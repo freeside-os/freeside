@@ -1,0 +1,163 @@
+"""Unit tests for cross-process build locks and multiplexed async stdio MCP server."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+from fsdev.config import load_config
+from fsdev.locks import build_lock
+from fsdev.mcp_server import FsdevMcpServer, build_cli_argv
+
+
+class _MemWriter:
+    """Minimal asyncio.StreamWriter-compatible buffer for testing FsdevMcpServer."""
+
+    def __init__(self) -> None:
+        self.lines: list[dict[str, Any]] = []
+        self.events: dict[Any, asyncio.Event] = {}
+
+    def write(self, data: bytes) -> None:
+        for raw in data.decode("utf-8").splitlines():
+            if raw.strip():
+                msg = json.loads(raw)
+                self.lines.append(msg)
+                ev = self.events.get(msg.get("id"))
+                if ev is not None:
+                    ev.set()
+
+    async def drain(self) -> None:
+        return
+
+    def close(self) -> None:
+        return
+
+
+def _make_cfg(tmp_path: Path):
+    (tmp_path / "freeside.toml").write_text(
+        """
+[repos.straylight]
+kind = "rust"
+binaries = ["straylight"]
+""",
+        encoding="utf-8",
+    )
+    return load_config(tmp_path)
+
+
+def test_build_lock_creates_lock_file(tmp_path: Path):
+    bdir = tmp_path / "build"
+    with build_lock(bdir, "pkg"):
+        assert (bdir / ".locks" / "pkg.lock").is_file()
+    with build_lock(bdir, None):
+        assert not (bdir / ".locks" / "None.lock").exists()
+
+
+def test_build_cli_argv_with_worktree_hooks(tmp_path: Path):
+    cfg = _make_cfg(tmp_path)
+    srv = FsdevMcpServer(cfg, fsdev_exe="/usr/bin/fsdev")
+    tool = srv.tools_by_name["fsdev_pkg_verify"]
+
+    wt = tmp_path / "wt1"
+    broot = tmp_path / "wt1_build"
+    argv, cwd, env = build_cli_argv(
+        tool,
+        {"pkg_name": "zlib", "verify_all": False, "_workspace": str(wt), "_build_root": str(broot)},
+        default_workspace=cfg.workspace_root,
+        fsdev_exe="/usr/bin/fsdev",
+    )
+    assert cwd == wt.resolve()
+    assert argv == ["/usr/bin/fsdev", "--non-interactive", "--workspace", str(wt.resolve()), "pkg", "verify", "zlib"]
+    assert env["FSDEV_NON_INTERACTIVE"] == "1"
+    assert env["STRAYLIGHT_BUILDER_ROOT"] == str(broot.resolve())
+    assert env["STRAYLIGHT_PACKAGES_ROOT"] == str(wt.resolve() / "packages")
+
+
+def test_mcp_initialize_tools_list_and_filtering(tmp_path: Path):
+    async def _run():
+        cfg = _make_cfg(tmp_path)
+        srv = FsdevMcpServer(cfg, include_all=False)
+        writer = _MemWriter()
+
+        await srv.handle_message({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}, writer)  # type: ignore[arg-type]
+        await srv.handle_message({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}, writer)  # type: ignore[arg-type]
+
+        assert writer.lines[0]["result"]["serverInfo"]["name"] == "fsdev"
+        tools = writer.lines[1]["result"]["tools"]
+        by_name = {t["name"]: t for t in tools}
+        assert "fsdev_pkg_verify" in by_name
+        assert by_name["fsdev_pkg_verify"]["annotations"]["readOnlyHint"] is True
+        assert "_workspace" in by_name["fsdev_pkg_verify"]["inputSchema"]["properties"]
+        assert "fsdev_sandbox_build" not in by_name
+        assert "fsdev_mcp" not in by_name
+
+    asyncio.run(_run())
+
+
+def test_mcp_multiplexed_concurrency_and_cancellation(tmp_path: Path):
+    async def _run():
+        cfg = _make_cfg(tmp_path)
+        started = asyncio.Event()
+        cancelled = asyncio.Event()
+
+        async def fake_runner(argv: list[str], cwd: Path, env: dict[str, str]) -> tuple[int, str]:
+            if "verify" in argv:
+                return 0, "fast-ok"
+            started.set()
+            try:
+                await asyncio.sleep(10)
+                return 0, "slow-done"
+            except asyncio.CancelledError:
+                cancelled.set()
+                raise
+
+        srv = FsdevMcpServer(cfg, subprocess_runner=fake_runner, fsdev_exe="fsdev")
+        writer = _MemWriter()
+        writer.events[2] = asyncio.Event()
+
+        await srv.handle_message(
+            {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "fsdev_status", "arguments": {}}},
+            writer,  # type: ignore[arg-type]
+        )
+        await asyncio.wait_for(started.wait(), timeout=2.0)
+
+        await srv.handle_message(
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "fsdev_pkg_verify", "arguments": {"pkg_name": "zlib"}}},
+            writer,  # type: ignore[arg-type]
+        )
+        await asyncio.wait_for(writer.events[2].wait(), timeout=2.0)
+        assert any(m.get("id") == 2 and m["result"]["content"][0]["text"] == "fast-ok" for m in writer.lines)
+
+        await srv.handle_message(
+            {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 1}},
+            writer,  # type: ignore[arg-type]
+        )
+        await asyncio.wait_for(cancelled.wait(), timeout=2.0)
+
+    asyncio.run(_run())
+
+
+def test_mcp_real_subprocess_cancellation(tmp_path: Path):
+    from fsdev.mcp_server import _default_subprocess_runner
+
+    async def _run():
+        task = asyncio.create_task(
+            _default_subprocess_runner(
+                [sys.executable, "-c", "import time; time.sleep(10)"],
+                tmp_path,
+                {},
+            )
+        )
+        await asyncio.sleep(0.1)
+        assert not task.done()
+        task.cancel()
+        try:
+            await task
+            assert False, "Expected CancelledError"
+        except asyncio.CancelledError:
+            pass
+
+    asyncio.run(_run())
