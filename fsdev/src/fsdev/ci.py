@@ -113,7 +113,7 @@ def resolve_ci_targets(
     if repo == "fsdev":
         return [(RepoConfig(name="fsdev", kind="python", path="fsdev", repo="freeside"), cfg.workspace_root / "fsdev")]
 
-    if all_repos:
+    if all_repos or repo is None:
         targets: list[tuple[RepoConfig, Path]] = []
         for rc in cfg.repos.values():
             rdir = cfg.repo_dir(rc.name)
@@ -124,12 +124,9 @@ def resolve_ci_targets(
             targets.append((RepoConfig(name="fsdev", kind="python", path="fsdev", repo="freeside"), fsdev_dir))
         return targets
 
-    if repo:
-        if repo not in cfg.repos:
-            raise KeyError(f"Unknown repository {repo!r} in freeside.toml")
-        rdir = cfg.repo_dir(repo)
-        if not rdir.is_dir():
-            raise FileNotFoundError(f"Repository directory does not exist: {rdir}")
-        return [(cfg.repos[repo], rdir)]
-
-    raise ValueError("Specify a repo name, --all, or --path <dir>.")
+    if repo not in cfg.repos:
+        raise KeyError(f"Unknown repository {repo!r} in freeside.toml")
+    rdir = cfg.repo_dir(repo)
+    if not rdir.is_dir():
+        raise FileNotFoundError(f"Repository directory does not exist: {rdir}")
+    return [(cfg.repos[repo], rdir)]

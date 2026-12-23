@@ -13,7 +13,7 @@ import click
 
 from fsdev.builder import build_host_repo, run_fstools_cmd, run_straylight_pkg_build
 from fsdev.config import FsdevConfig
-from fsdev.host_meta import evaluate_host_tools_status
+from fsdev.host_meta import buildable_host_repos, evaluate_host_tools_status
 from fsdev.locks import build_lock
 
 
@@ -89,6 +89,91 @@ def _bad_packages_in_group(
     group: str,
 ) -> list[str]:
     return sorted(p for p in stale_pkg_names if pkg_groups.get(p) == group)
+
+
+def resolve_build_target(
+    cfg: FsdevConfig,
+    target: str | None = None,
+    *,
+    pkg: str | None = None,
+    pkg_group: str | None = None,
+    dependents: str | None = None,
+) -> tuple[str, str]:
+    """Resolve a user-facing build/plan target into `(kind, value)`."""
+    if sum(bool(x) for x in (pkg, pkg_group, dependents)) > 1:
+        raise ValueError("Specify at most one of --pkg, --pkg-group, or --dependents.")
+    if pkg:
+        return ("pkg", pkg)
+    if pkg_group:
+        return ("group", pkg_group)
+    if dependents:
+        return ("dependents", dependents)
+
+    raw = (target or "all").strip()
+    if raw in ("all", "tools", "sandbox", "stale"):
+        return (raw, raw)
+    if raw in ("live", "live-iso"):
+        return ("live-iso", "live-iso")
+
+    host_tools = buildable_host_repos(cfg)
+    if raw in host_tools:
+        return ("tool", raw)
+
+    raise ValueError(
+        f"Unknown build target {raw!r}. Expected: all, tools, sandbox, live-iso, stale, "
+        f"a host tool ({', '.join(host_tools)}), or --pkg / --pkg-group / --dependents."
+    )
+
+
+def plan_target(
+    cfg: FsdevConfig,
+    target: str | None = None,
+    *,
+    pkg: str | None = None,
+    pkg_group: str | None = None,
+    dependents: str | None = None,
+    force: bool = False,
+    explicit: bool = True,
+) -> list[PlanStep]:
+    """Resolve a unified build target and compute its minimal ordered PlanStep list."""
+    kind, val = resolve_build_target(
+        cfg, target, pkg=pkg, pkg_group=pkg_group, dependents=dependents
+    )
+
+    if kind == "tools":
+        host_tools = tuple(buildable_host_repos(cfg))
+        if force:
+            return [
+                PlanStep(kind="host_tool", target=name, reason="forced rebuild", requires_confirm=False)
+                for name in host_tools
+            ]
+        host_status = evaluate_host_tools_status(cfg)
+        return _stale_host_steps(host_status, host_tools)
+
+    if kind == "tool":
+        if force:
+            return [PlanStep(kind="host_tool", target=val, reason="forced rebuild", requires_confirm=False)]
+        return build_plan(cfg, f"host:{val}", explicit=explicit)
+
+    if kind == "sandbox":
+        return build_plan(cfg, "sandbox", explicit=explicit)
+
+    if kind in ("live-iso", "all"):
+        return build_plan(cfg, "live", explicit=explicit)
+
+    if kind == "pkg":
+        return build_plan(cfg, "pkg", pkg_name=val, explicit=explicit)
+
+    if kind == "group":
+        return build_plan(cfg, "pkg", group_name=val, explicit=explicit)
+
+    if kind == "dependents":
+        return build_plan(cfg, "pkg", dependents_of=val, explicit=explicit)
+
+    if kind == "stale":
+        return build_plan(cfg, "pkg", explicit=explicit)
+
+    raise ValueError(f"Unhandled build target kind: {kind!r}")
 
 
 def build_plan(
@@ -283,6 +368,7 @@ def confirm_and_execute(
     dry_run: bool = False,
     non_interactive: bool = False,
     keep_sandbox: bool = False,
+    run_tests: bool = True,
     verbose: bool = False,
 ) -> None:
     if not steps:
@@ -324,7 +410,7 @@ def confirm_and_execute(
     for step in steps:
         click.secho(f"==> Executing {step.kind}: {step.target}", fg="cyan", bold=True)
         if step.kind == "host_tool":
-            build_host_repo(cfg, step.target, verbose=verbose)
+            build_host_repo(cfg, step.target, run_tests=run_tests, verbose=verbose)
         elif step.kind == "package":
             with build_lock(cfg.build_dir, "pkg"):
                 run_straylight_pkg_build(cfg, ["--pkg", step.target], keep_sandbox=keep_sandbox)

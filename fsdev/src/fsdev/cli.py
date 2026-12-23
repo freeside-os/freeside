@@ -1,4 +1,4 @@
-"""Click CLI entrypoint for fsdev."""
+"""Click CLI entrypoint for fsdev (verb-first workspace conductor)."""
 
 from __future__ import annotations
 
@@ -14,13 +14,19 @@ from typing import Callable
 
 import click
 
-from fsdev.builder import build_host_repo, run_fstools_cmd
+from fsdev.builder import run_fstools_cmd
 from fsdev.ci import resolve_ci_targets, run_ci, run_lint, run_test
 from fsdev.config import FsdevConfig, RepoConfig, find_workspace_root, load_config
 from fsdev.git_ops import git_diff, git_pull, git_status, git_tag, setup_workspace
 from fsdev.live import live_clean, live_inspect, live_run, live_update_uki
-from fsdev.planner import build_plan, confirm_and_execute, evaluate_workspace_status
-from fsdev.schema import export_schema, tool_meta
+from fsdev.planner import (
+    confirm_and_execute,
+    evaluate_workspace_status,
+    is_non_interactive,
+    plan_target,
+    resolve_build_target,
+)
+from fsdev.schema import tool_meta
 
 
 @dataclass(frozen=True)
@@ -74,7 +80,15 @@ def _echo_artifact_status(label: str, st: dict, *, width: int = 14, indent: str 
 @click.option("--non-interactive", is_flag=True, help="Never prompt; fail cleanly if confirmation is required.")
 @click.option("-v", "--verbose", is_flag=True, help="Stream full build output instead of capturing.")
 @click.pass_context
-def main(ctx: click.Context, workspace: Path | None, yes: bool, no_rebuild: bool, dry_run: bool, non_interactive: bool, verbose: bool) -> None:
+def main(
+    ctx: click.Context,
+    workspace: Path | None,
+    yes: bool,
+    no_rebuild: bool,
+    dry_run: bool,
+    non_interactive: bool,
+    verbose: bool,
+) -> None:
     """Freeside OS Developer Workspace Conductor."""
     ctx.ensure_object(dict)
     root = workspace or find_workspace_root()
@@ -89,18 +103,26 @@ def main(ctx: click.Context, workspace: Path | None, yes: bool, no_rebuild: bool
 
 
 # ---------------------------------------------------------------------------
-# Workspace Status, Planning, Schema, Setup, Build, Clean
+# Core Dev Loop: status, plan, build, run, shell, clean
 # ---------------------------------------------------------------------------
 
 @main.command(name="status")
-@click.option("--group", default=None, help="Filter package status by group.")
+@click.argument("group_arg", required=False)
+@click.option("--group", "group_opt", default=None, help="Filter package status by group.")
 @click.option("-v", "--verbose", is_flag=True, help="Show all stale and missing items.")
 @click.option("--json", "as_json", is_flag=True, help="Emit machine-readable JSON.")
 @click.pass_context
 @tool_meta(read_only=True, affected_repos=(), agent_allowed=True)
-def status_cmd(ctx: click.Context, group: str | None, verbose: bool, as_json: bool) -> None:
+def status_cmd(
+    ctx: click.Context,
+    group_arg: str | None,
+    group_opt: str | None,
+    verbose: bool,
+    as_json: bool,
+) -> None:
     """Show freshness status of host tools, packages, compiler sandbox, and Live ISO."""
     cfg = _require_cfg(ctx)
+    group = group_opt or group_arg
     status = evaluate_workspace_status(cfg, group=group)
     if as_json:
         click.echo(json.dumps(status, indent=2))
@@ -131,95 +153,149 @@ def status_cmd(ctx: click.Context, group: str | None, verbose: bool, as_json: bo
             m_lim = len(missing_list) if verbose else 10
             click.echo(f"  - missing: {', '.join(missing_list[:m_lim])}")
 
-    for label, key in (("Sandbox:", "sandbox"), ("Live ISO:", "live")):
-        _echo_artifact_status(label, status[key], width=14)
+    _echo_artifact_status("Sandbox:", status["sandbox"])
+    _echo_artifact_status("Live ISO:", status["live"])
 
 
 @main.command(name="plan")
-@click.argument("target")
+@click.argument("target", required=False, default=None)
+@click.option("--pkg", "pkg_name", default=None, help="Plan building a specific OS package.")
+@click.option("--pkg-group", "pkg_group", default=None, help="Plan building an OS package group.")
+@click.option("--dependents", default=None, help="Plan reverse dependents of a package.")
+@click.option("--force", is_flag=True, help="Include forced host-tool rebuilds.")
 @click.pass_context
 @tool_meta(read_only=True, affected_repos=(), agent_allowed=True)
-def plan_cmd(ctx: click.Context, target: str) -> None:
-    """Preview the minimal DAG rebuild plan for a target (live, sandbox, pkg, host:<repo>)."""
+def plan_cmd(
+    ctx: click.Context,
+    target: str | None,
+    pkg_name: str | None,
+    pkg_group: str | None,
+    dependents: str | None,
+    force: bool,
+) -> None:
+    """Preview the minimal DAG rebuild plan (all, tools, sandbox, live-iso, stale, <tool>, --pkg, --pkg-group)."""
     cfg = _require_cfg(ctx)
-    steps = build_plan(cfg, target)
+    steps = plan_target(
+        cfg,
+        target,
+        pkg=pkg_name,
+        pkg_group=pkg_group,
+        dependents=dependents,
+        force=force,
+        explicit=True,
+    )
     confirm_and_execute(cfg, steps, dry_run=True)
 
 
-@main.command(name="schema")
-@click.option("--json", "as_json", is_flag=True, help="Emit JSON tool schema.")
-@click.pass_context
-def schema_cmd(ctx: click.Context, as_json: bool) -> None:
-    """Export declarative command metadata schema for Wintermute."""
-    cfg = _cli_ctx(ctx).cfg
-    payload = export_schema(main, cfg)
-    click.echo(json.dumps(payload, indent=2))
-
-
-@main.command(name="mcp")
-@click.option("--include-all", is_flag=True, help="Expose commands marked agent_allowed=false as well.")
-@click.option(
-    "--allow-root",
-    "allow_roots",
-    type=click.Path(path_type=Path),
-    multiple=True,
-    help="Additional allowed parent directory for _workspace/_build_root overrides.",
-)
-@click.pass_context
-def mcp_cmd(ctx: click.Context, include_all: bool, allow_roots: tuple[Path, ...]) -> None:
-    """Start a multiplexed async stdio MCP server for fsdev tools."""
-    from fsdev.mcp_server import serve_stdio
-
-    asyncio.run(serve_stdio(_cli_ctx(ctx).cfg, include_all=include_all, allowed_roots=allow_roots))
-
-
 @main.command(name="build")
-@click.argument("target", default="tools")
+@click.argument("target", required=False, default=None)
+@click.option("--pkg", "pkg_name", default=None, help="Build a specific OS package inside the sandbox.")
+@click.option("--pkg-group", "pkg_group", default=None, help="Build all OS packages in a group.")
+@click.option("--dependents", default=None, help="Build all OS packages depending on PKG.")
+@click.option("--keep-sandbox", is_flag=True, help="Keep sandbox directory after package build.")
 @click.option("--no-tests", is_flag=True, help="Skip cargo test when building Rust host tools.")
+@click.option("--force", is_flag=True, help="Force host-tool rebuild even if up to date.")
 @click.option("-v", "--verbose", is_flag=True, help="Stream full build output instead of capturing.")
 @click.pass_context
-@tool_meta(read_only=False, affected_repos=("straylight", "fstools", "installer", "packages"), lock_scope="host", agent_allowed=True)
-def build_cmd(ctx: click.Context, target: str, no_tests: bool, verbose: bool) -> None:
-    """Build host tools ('tools' or repo name: straylight, fstools, installer)."""
+@tool_meta(
+    read_only=False,
+    affected_repos=("straylight", "fstools", "installer", "packages"),
+    lock_scope="pkg",
+    agent_allowed=True,
+)
+def build_cmd(
+    ctx: click.Context,
+    target: str | None,
+    pkg_name: str | None,
+    pkg_group: str | None,
+    dependents: str | None,
+    keep_sandbox: bool,
+    no_tests: bool,
+    force: bool,
+    verbose: bool,
+) -> None:
+    """Build any target: all, tools, sandbox, live-iso, stale, <tool>, --pkg <name>, or --pkg-group <group>."""
     cli = _cli_ctx(ctx)
     cfg = _require_cfg(ctx)
-    eff_verbose = verbose or cli.verbose
-    if target == "tools":
-        for name, rc in cfg.repos.items():
-            if rc.kind in ("rust", "python-pex") and cfg.repo_dir(name).is_dir():
-                build_host_repo(cfg, name, run_tests=not no_tests, verbose=eff_verbose)
-        return
-    if target in cfg.repos:
-        build_host_repo(cfg, target, run_tests=not no_tests, verbose=eff_verbose)
-        return
-    raise click.ClickException(f"Unknown build target {target!r}.")
+    kind, _ = resolve_build_target(
+        cfg, target, pkg=pkg_name, pkg_group=pkg_group, dependents=dependents
+    )
+
+    if kind in ("sandbox", "all") and is_non_interactive(cli.non_interactive) and not cli.yes:
+        click.secho(
+            f"Refusing '{kind}' build in non-interactive mode without --yes.",
+            fg="red",
+            err=True,
+        )
+        raise SystemExit(2)
+
+    steps = plan_target(
+        cfg,
+        target,
+        pkg=pkg_name,
+        pkg_group=pkg_group,
+        dependents=dependents,
+        force=force,
+        explicit=True,
+    )
+    flags = cli.plan_flags()
+    flags["verbose"] = verbose or cli.verbose
+    confirm_and_execute(cfg, steps, keep_sandbox=keep_sandbox, run_tests=not no_tests, **flags)
 
 
-@main.command(name="setup")
-@click.option("--only", multiple=True, help="Clone only specified repo(s).")
-@click.option("--include-bootstrap", is_flag=True, help="Also clone optional bootstrap repository.")
+@main.command(name="run")
+@click.option("--installed", is_flag=True, help="Boot the installed system on disk directly (skip Live ISO).")
+@click.option("--disk", default=None, help="Override disk file or block device path.")
+@click.option("--memory", default=None, help="Override QEMU memory (e.g. 4G).")
 @click.pass_context
-@tool_meta(read_only=False, affected_repos=(), agent_allowed=False)
-def setup_cmd(ctx: click.Context, only: tuple[str, ...], include_bootstrap: bool) -> None:
-    """Bootstrap the workspace by cloning freeside (if needed) and configured sub-repos."""
-    cfg = _cli_ctx(ctx).cfg
-    if cfg is None:
-        dest = Path.cwd() / "freeside"
-        if not dest.exists():
-            click.echo("--> Cloning workspace configuration into ./freeside...")
-            subprocess.run(["git", "clone", "git@github.com:freeside-os/freeside.git", str(dest)], check=True)
-        cfg = load_config(dest)
-    setup_workspace(cfg, only=only, include_bootstrap=include_bootstrap)
-    if (cfg.workspace_root / "fsdev" / "pyproject.toml").is_file():
-        subprocess.run(["uv", "sync", "--project", str(cfg.workspace_root / "fsdev"), "--all-groups"], check=False)
-
-
-@main.command(name="clean")
-@click.pass_context
-@tool_meta(read_only=False, affected_repos=("straylight", "fstools", "installer", "wintermute"), agent_allowed=False)
-def clean_cmd(ctx: click.Context) -> None:
-    """Clean build artifacts across host tools and workspace."""
+@tool_meta(read_only=False, affected_repos=(), lock_scope="live", agent_allowed=False)
+def run_cmd(ctx: click.Context, installed: bool, disk: str | None, memory: str | None) -> None:
+    """Ensure artifacts are fresh and boot QEMU (Live ISO or --installed)."""
+    cli = _cli_ctx(ctx)
     cfg = _require_cfg(ctx)
+    if not installed:
+        steps = plan_target(cfg, "live-iso", explicit=False)
+        confirm_and_execute(cfg, steps, **cli.plan_flags())
+    live_run(
+        cfg,
+        installed=installed,
+        disk_override=disk,
+        memory_override=memory,
+        yes=cli.yes,
+        non_interactive=cli.non_interactive,
+    )
+
+
+@main.command(name="shell")
+@click.pass_context
+@tool_meta(read_only=False, affected_repos=(), lock_scope="sandbox", agent_allowed=False)
+def shell_cmd(ctx: click.Context) -> None:
+    """Start an interactive bash shell inside the compiler sandbox."""
+    cfg = _require_cfg(ctx)
+    sandbox_dir = cfg.build_dir / "sandbox"
+    if not sandbox_dir.is_dir():
+        raise click.ClickException("build/sandbox does not exist. Run 'fsdev build sandbox' first.")
+    for sub in ("meta", "logs", "workspace", "packages"):
+        (cfg.build_dir / sub).mkdir(parents=True, exist_ok=True)
+    cmd = [
+        "sudo", "systemd-nspawn", "-D", str(sandbox_dir),
+        "--bind-ro", f"{cfg.packages_dir}:/workspace/packages",
+        "--bind", f"{cfg.build_dir / 'meta'}:/workspace/build/meta",
+        "--bind", f"{cfg.build_dir / 'logs'}:/workspace/build/logs",
+        "--bind", f"{cfg.build_dir / 'workspace'}:/workspace/build/workspace",
+        "--bind", f"{cfg.output_dir}:/workspace/packages_output",
+        "--as-pid2", "--register=no",
+        "--setenv=STRAYLIGHT_PACKAGES_ROOT=/workspace/packages",
+        "--setenv=STRAYLIGHT_BUILDER_ROOT=/workspace/build",
+        "--setenv=STRAYLIGHT_BUILDER_OUTPUT_ROOT=/workspace/packages_output",
+        "--setenv=PEX_EMIT_WARNINGS=false",
+        "/bin/bash",
+    ]
+    subprocess.run(cmd, check=False)
+    subprocess.run(["sudo", "rm", "-rf", str(sandbox_dir)], check=False)
+
+
+def _clean_tools(cfg: FsdevConfig) -> None:
     for name, rc in cfg.repos.items():
         rdir = cfg.repo_dir(name)
         if not rdir.is_dir():
@@ -231,10 +307,49 @@ def clean_cmd(ctx: click.Context) -> None:
                 p = rdir / sub
                 if p.exists():
                     shutil.rmtree(p, ignore_errors=True)
+    host_meta = cfg.build_dir / "meta" / "host-tools-info.toml"
+    if host_meta.exists():
+        host_meta.unlink()
+
+
+def _clean_sandbox(cfg: FsdevConfig) -> None:
+    subprocess.run(["sudo", "rm", "-rf", str(cfg.build_dir / "sandbox")], check=False)
+    for f in (cfg.build_dir / "sandbox-root.tgz", cfg.build_dir / "meta" / "sandbox-info.toml"):
+        if f.exists():
+            f.unlink()
+
+
+def _clean_packages(cfg: FsdevConfig) -> None:
+    subprocess.run(["sudo", "rm", "-rf", str(cfg.output_dir)], check=False)
+    meta = cfg.build_dir / "meta" / "packages-info.toml"
+    if meta.exists():
+        meta.unlink()
+
+
+@main.command(name="clean")
+@click.argument(
+    "target",
+    default="tools",
+    type=click.Choice(["tools", "sandbox", "live", "packages", "all"]),
+)
+@click.option("--disk", default=None, help="Override disk path for 'live'/'all' (block devices are never deleted).")
+@click.pass_context
+@tool_meta(read_only=False, affected_repos=("straylight", "fstools", "installer", "wintermute"), agent_allowed=False)
+def clean_cmd(ctx: click.Context, target: str, disk: str | None) -> None:
+    """Clean workspace artifacts: tools (default), sandbox, live, packages, or all."""
+    cfg = _require_cfg(ctx)
+    if target in ("tools", "all"):
+        _clean_tools(cfg)
+    if target in ("sandbox", "all"):
+        _clean_sandbox(cfg)
+    if target in ("live", "all"):
+        live_clean(cfg, disk_override=disk)
+    if target in ("packages", "all"):
+        _clean_packages(cfg)
 
 
 # ---------------------------------------------------------------------------
-# Lint / Test / CI
+# Quality & CI: lint, test, ci (default to all repos)
 # ---------------------------------------------------------------------------
 
 def _run_targets(
@@ -278,13 +393,13 @@ def _run_targets(
 
 @main.command(name="lint")
 @click.argument("repo", required=False)
-@click.option("--all", "all_repos", is_flag=True, help="Run lint across all workspace repos.")
+@click.option("--all", "all_repos", is_flag=True, help="Run lint across all workspace repos (default when no repo is given).")
 @click.option("--path", type=click.Path(path_type=Path), default=None, help="Explicit repo directory path.")
 @click.option("--fail-fast", is_flag=True, help="Stop on first failing repository.")
 @click.pass_context
 @tool_meta(read_only=True, affected_repos=(), agent_allowed=True)
 def lint_cmd(ctx: click.Context, repo: str | None, all_repos: bool, path: Path | None, fail_fast: bool) -> None:
-    """Run linter checks for a repo, --all, or --path."""
+    """Run linter checks (defaults to all repos, or pass a repo name / --path)."""
     cfg = _cli_ctx(ctx).cfg
     targets = resolve_ci_targets(cfg, repo=repo, all_repos=all_repos, path=path)
     _run_targets("Lint", targets, lambda rc, rdir: run_lint(rc, rdir, cfg=cfg), fail_fast=fail_fast)
@@ -292,13 +407,13 @@ def lint_cmd(ctx: click.Context, repo: str | None, all_repos: bool, path: Path |
 
 @main.command(name="test")
 @click.argument("repo", required=False)
-@click.option("--all", "all_repos", is_flag=True, help="Run test suites across all workspace repos.")
+@click.option("--all", "all_repos", is_flag=True, help="Run test suites across all workspace repos (default when no repo is given).")
 @click.option("--path", type=click.Path(path_type=Path), default=None, help="Explicit repo directory path.")
 @click.option("--fail-fast", is_flag=True, help="Stop on first failing repository.")
 @click.pass_context
 @tool_meta(read_only=True, affected_repos=(), agent_allowed=True)
 def test_cmd(ctx: click.Context, repo: str | None, all_repos: bool, path: Path | None, fail_fast: bool) -> None:
-    """Run unit/integration tests for a repo, --all, or --path."""
+    """Run unit/integration tests (defaults to all repos, or pass a repo name / --path)."""
     cfg = _cli_ctx(ctx).cfg
     targets = resolve_ci_targets(cfg, repo=repo, all_repos=all_repos, path=path)
     _run_targets("Test", targets, lambda rc, rdir: run_test(rc, rdir), fail_fast=fail_fast)
@@ -306,55 +421,65 @@ def test_cmd(ctx: click.Context, repo: str | None, all_repos: bool, path: Path |
 
 @main.command(name="ci")
 @click.argument("repo", required=False)
-@click.option("--all", "all_repos", is_flag=True, help="Run CI checks across all workspace repos.")
+@click.option("--all", "all_repos", is_flag=True, help="Run CI checks across all workspace repos (default when no repo is given).")
 @click.option("--path", type=click.Path(path_type=Path), default=None, help="Explicit repo directory path.")
 @click.option("--fail-fast", is_flag=True, help="Stop on first failing repository.")
 @click.pass_context
 @tool_meta(read_only=True, affected_repos=(), agent_allowed=True)
 def ci_cmd(ctx: click.Context, repo: str | None, all_repos: bool, path: Path | None, fail_fast: bool) -> None:
-    """Run full CI verification (lint + test) for a repo, --all, or --path."""
+    """Run full CI verification (lint + test; defaults to all repos, or pass a repo name / --path)."""
     cfg = _cli_ctx(ctx).cfg
     targets = resolve_ci_targets(cfg, repo=repo, all_repos=all_repos, path=path)
     _run_targets("CI", targets, lambda rc, rdir: run_ci(rc, rdir, cfg=cfg), fail_fast=fail_fast)
 
 
 # ---------------------------------------------------------------------------
-# Package Group
+# Workspace Setup & MCP Server
+# ---------------------------------------------------------------------------
+
+@main.command(name="setup")
+@click.option("--only", multiple=True, help="Clone only specified repo(s).")
+@click.option("--include-bootstrap", is_flag=True, help="Also clone optional bootstrap repository.")
+@click.pass_context
+@tool_meta(read_only=False, affected_repos=(), agent_allowed=False)
+def setup_cmd(ctx: click.Context, only: tuple[str, ...], include_bootstrap: bool) -> None:
+    """Bootstrap the workspace by cloning freeside (if needed) and configured sub-repos."""
+    cfg = _cli_ctx(ctx).cfg
+    if cfg is None:
+        dest = Path.cwd() / "freeside"
+        if not dest.exists():
+            click.echo("--> Cloning workspace configuration into ./freeside...")
+            subprocess.run(["git", "clone", "git@github.com:freeside-os/freeside.git", str(dest)], check=True)
+        cfg = load_config(dest)
+    setup_workspace(cfg, only=only, include_bootstrap=include_bootstrap)
+    if (cfg.workspace_root / "fsdev" / "pyproject.toml").is_file():
+        subprocess.run(["uv", "sync", "--project", str(cfg.workspace_root / "fsdev"), "--all-groups"], check=False)
+
+
+@main.command(name="mcp")
+@click.option("--include-all", is_flag=True, help="Expose commands marked agent_allowed=false as well.")
+@click.option(
+    "--allow-root",
+    "allow_roots",
+    type=click.Path(path_type=Path),
+    multiple=True,
+    help="Additional allowed parent directory for _workspace/_build_root overrides.",
+)
+@click.pass_context
+def mcp_cmd(ctx: click.Context, include_all: bool, allow_roots: tuple[Path, ...]) -> None:
+    """Start a multiplexed async stdio MCP server for fsdev tools."""
+    from fsdev.mcp_server import serve_stdio
+
+    asyncio.run(serve_stdio(_cli_ctx(ctx).cfg, include_all=include_all, allowed_roots=allow_roots))
+
+
+# ---------------------------------------------------------------------------
+# Package Authoring & Inspection Toolbox
 # ---------------------------------------------------------------------------
 
 @main.group(name="pkg")
 def pkg_group() -> None:
-    """Freeside OS package lifecycle & authoring commands."""
-
-
-@pkg_group.command(name="build")
-@click.argument("pkg_name", required=False)
-@click.option("--group", "group_name", default=None, help="Build all packages in a group.")
-@click.option("--dependents", "dependents_of", default=None, help="Build dependents of a package.")
-@click.option("--stale", is_flag=True, help="Build all stale packages.")
-@click.option("--keep-sandbox", is_flag=True, help="Keep sandbox directory after build.")
-@click.pass_context
-@tool_meta(read_only=False, affected_repos=("packages", "fstools"), lock_scope="pkg", agent_allowed=True)
-def pkg_build_cmd(
-    ctx: click.Context,
-    pkg_name: str | None,
-    group_name: str | None,
-    dependents_of: str | None,
-    stale: bool,
-    keep_sandbox: bool,
-) -> None:
-    """Build a package, group, dependents, or all stale packages."""
-    cfg = _require_cfg(ctx)
-    if not any([pkg_name, group_name, dependents_of, stale]):
-        raise click.ClickException("Specify PKG_NAME, --group, --dependents, or --stale.")
-    steps = build_plan(
-        cfg,
-        "pkg",
-        pkg_name=pkg_name,
-        group_name=group_name,
-        dependents_of=dependents_of,
-    )
-    confirm_and_execute(cfg, steps, keep_sandbox=keep_sandbox, **_cli_ctx(ctx).plan_flags())
+    """Package authoring, linting, dependency resolution, and diagnostics."""
 
 
 @pkg_group.command(name="verify")
@@ -462,137 +587,29 @@ def pkg_logs_cmd(ctx: click.Context, pkg_name: str, tail: int) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Sandbox Group
+# Disk / USB Image Toolbox
 # ---------------------------------------------------------------------------
 
-@main.group(name="sandbox")
-def sandbox_group() -> None:
-    """Compiler sandbox assembly and management."""
+@main.group(name="disk")
+def disk_group() -> None:
+    """Inspect or update the configured target disk image / USB drive."""
 
 
-@sandbox_group.command(name="build")
-@click.pass_context
-@tool_meta(read_only=False, affected_repos=("fstools", "packages"), lock_scope="sandbox", agent_allowed=False)
-def sandbox_build_cmd(ctx: click.Context) -> None:
-    """Build compiler sandbox (rebuilding stale base/builder inputs if needed)."""
-    cfg = _require_cfg(ctx)
-    steps = build_plan(cfg, "sandbox")
-    confirm_and_execute(cfg, steps, **_cli_ctx(ctx).plan_flags())
-
-
-@sandbox_group.command(name="clean")
-@click.pass_context
-@tool_meta(read_only=False, affected_repos=("fstools",), lock_scope="sandbox", agent_allowed=False)
-def sandbox_clean_cmd(ctx: click.Context) -> None:
-    """Purge active build sandbox directory and metadata."""
-    cfg = _require_cfg(ctx)
-    subprocess.run(["sudo", "rm", "-rf", str(cfg.build_dir / "sandbox")], check=False)
-    meta = cfg.build_dir / "meta" / "sandbox-info.toml"
-    if meta.exists():
-        meta.unlink()
-
-
-@sandbox_group.command(name="shell")
-@click.pass_context
-@tool_meta(read_only=False, affected_repos=(), lock_scope="sandbox", agent_allowed=False)
-def sandbox_shell_cmd(ctx: click.Context) -> None:
-    """Start an interactive bash shell inside build/sandbox."""
-    cfg = _require_cfg(ctx)
-    sandbox_dir = cfg.build_dir / "sandbox"
-    if not sandbox_dir.is_dir():
-        raise click.ClickException("build/sandbox does not exist. Run 'fsdev sandbox build' first.")
-    for sub in ("meta", "logs", "workspace", "packages"):
-        (cfg.build_dir / sub).mkdir(parents=True, exist_ok=True)
-    cmd = [
-        "sudo", "systemd-nspawn", "-D", str(sandbox_dir),
-        "--bind-ro", f"{cfg.packages_dir}:/workspace/packages",
-        "--bind", f"{cfg.build_dir / 'meta'}:/workspace/build/meta",
-        "--bind", f"{cfg.build_dir / 'logs'}:/workspace/build/logs",
-        "--bind", f"{cfg.build_dir / 'workspace'}:/workspace/build/workspace",
-        "--bind", f"{cfg.output_dir}:/workspace/packages_output",
-        "--as-pid2", "--register=no",
-        "--setenv=STRAYLIGHT_PACKAGES_ROOT=/workspace/packages",
-        "--setenv=STRAYLIGHT_BUILDER_ROOT=/workspace/build",
-        "--setenv=STRAYLIGHT_BUILDER_OUTPUT_ROOT=/workspace/packages_output",
-        "--setenv=PEX_EMIT_WARNINGS=false",
-        "/bin/bash",
-    ]
-    subprocess.run(cmd, check=False)
-    subprocess.run(["sudo", "rm", "-rf", str(sandbox_dir)], check=False)
-
-
-# ---------------------------------------------------------------------------
-# Live Group
-# ---------------------------------------------------------------------------
-
-@main.group(name="live")
-def live_group() -> None:
-    """Live ISO, QEMU VM execution, UKI updates, and disk inspection."""
-
-
-@live_group.command(name="build")
-@click.pass_context
-@tool_meta(read_only=False, affected_repos=("installer", "packages"), lock_scope="live", agent_allowed=True)
-def live_build_cmd(ctx: click.Context) -> None:
-    """Ensure host tools, packages, sandbox, and Live ISO are up to date."""
-    cfg = _require_cfg(ctx)
-    steps = build_plan(cfg, "live")
-    confirm_and_execute(cfg, steps, **_cli_ctx(ctx).plan_flags())
-
-
-@live_group.command(name="run")
-@click.option("--installed", is_flag=True, help="Boot the installed system on disk directly (skip Live ISO).")
-@click.option("--disk", default=None, help="Override disk file or block device path.")
-@click.option("--memory", default=None, help="Override QEMU memory (e.g. 4G).")
-@click.pass_context
-@tool_meta(read_only=False, affected_repos=(), lock_scope="live", agent_allowed=False)
-def live_run_cmd(ctx: click.Context, installed: bool, disk: str | None, memory: str | None) -> None:
-    """Ensure artifacts are fresh and boot QEMU (Live ISO or --installed)."""
-    cfg = _require_cfg(ctx)
-    if not installed:
-        steps = build_plan(cfg, "live", explicit=False)
-        confirm_and_execute(cfg, steps, **_cli_ctx(ctx).plan_flags())
-    cli_c = _cli_ctx(ctx)
-    live_run(
-        cfg,
-        installed=installed,
-        disk_override=disk,
-        memory_override=memory,
-        yes=cli_c.yes,
-        non_interactive=cli_c.non_interactive,
-    )
-
-
-@live_group.command(name="update-uki")
-@click.option("--disk", default=None, help="Override disk file or block device path.")
-@click.pass_context
-@tool_meta(read_only=False, affected_repos=(), lock_scope="live", agent_allowed=True)
-def live_update_uki_cmd(ctx: click.Context, disk: str | None) -> None:
-    """Update the UKI inside the target disk's EFI system partition."""
-    cli_c = _cli_ctx(ctx)
-    live_update_uki(
-        _require_cfg(ctx),
-        disk_override=disk,
-        yes=cli_c.yes,
-        non_interactive=cli_c.non_interactive,
-    )
-
-
-@live_group.command(name="inspect")
+@disk_group.command(name="inspect")
 @click.option("--action", default="summary", help="summary|esp-ls|esp-cat|luks-dump|ls|cat|find")
 @click.option("--path", "req_path", default="/", help="Target path inside ESP or Btrfs subvolume.")
 @click.option("--subvol", default="@rootfs_gen0", help="Btrfs subvolume name.")
 @click.option("--disk", default=None, help="Override disk image or block device path.")
 @click.pass_context
 @tool_meta(read_only=True, affected_repos=(), agent_allowed=True)
-def live_inspect_cmd(
+def disk_inspect_cmd(
     ctx: click.Context,
     action: str,
     req_path: str,
     subvol: str,
     disk: str | None,
 ) -> None:
-    """Inspect disk image / USB drive strictly read-only (reads LUKS_PASSPHRASE from env)."""
+    """Inspect disk image / USB drive strictly read-only (set LUKS_PASSPHRASE for Btrfs actions)."""
     live_inspect(
         _require_cfg(ctx),
         action=action,
@@ -602,17 +619,17 @@ def live_inspect_cmd(
     )
 
 
-@live_group.command(name="clean")
-@click.option("--disk", default=None, help="Override disk path (block devices are never deleted).")
+@disk_group.command(name="update-uki")
+@click.option("--disk", default=None, help="Override disk file or block device path.")
 @click.pass_context
-@tool_meta(read_only=False, affected_repos=(), lock_scope="live", agent_allowed=False)
-def live_clean_cmd(ctx: click.Context, disk: str | None) -> None:
-    """Clean Live ISO, metadata, and file-backed virtual disk."""
-    live_clean(_require_cfg(ctx), disk_override=disk)
+@tool_meta(read_only=False, affected_repos=(), lock_scope="live", agent_allowed=True)
+def disk_update_uki_cmd(ctx: click.Context, disk: str | None) -> None:
+    """Update the UKI inside the target disk's EFI system partition."""
+    live_update_uki(_require_cfg(ctx), disk_override=disk)
 
 
 # ---------------------------------------------------------------------------
-# Git Group
+# Multi-Repo Git Toolbox
 # ---------------------------------------------------------------------------
 
 @main.group(name="git")

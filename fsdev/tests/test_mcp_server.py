@@ -96,14 +96,22 @@ def test_build_cli_argv_with_worktree_hooks(tmp_path: Path):
     assert "--all" in argv_all
     assert "--verify-all" not in argv_all
 
-    build_tool = srv.tools_by_name["fsdev_pkg_build"]
+    build_tool = srv.tools_by_name["fsdev_build"]
     argv_grp, _, _ = build_cli_argv(
         build_tool,
-        {"group_name": "base"},
+        {"pkg_group": "base"},
         default_workspace=cfg.workspace_root,
         fsdev_exe="/usr/bin/fsdev",
     )
-    assert argv_grp[-2:] == ["--group", "base"]
+    assert argv_grp[-2:] == ["--pkg-group", "base"]
+
+    argv_pkg, _, _ = build_cli_argv(
+        build_tool,
+        {"pkg_name": "zlib"},
+        default_workspace=cfg.workspace_root,
+        fsdev_exe="/usr/bin/fsdev",
+    )
+    assert argv_pkg[-2:] == ["--pkg", "zlib"]
 
 
 def test_build_cli_argv_enforces_allowed_roots(tmp_path: Path):
@@ -162,8 +170,11 @@ def test_mcp_initialize_tools_list_and_filtering(tmp_path: Path):
         assert "fsdev_pkg_verify" in by_name
         assert by_name["fsdev_pkg_verify"]["annotations"]["readOnlyHint"] is True
         assert "_workspace" in by_name["fsdev_pkg_verify"]["inputSchema"]["properties"]
-        assert "fsdev_sandbox_build" not in by_name
+        assert "fsdev_run" not in by_name
+        assert "fsdev_shell" not in by_name
+        assert "fsdev_clean" not in by_name
         assert "fsdev_mcp" not in by_name
+        assert "fsdev_schema" not in by_name
 
     asyncio.run(_run())
 

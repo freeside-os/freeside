@@ -193,6 +193,37 @@ def test_ci_commands_by_kind(tmp_path: Path):
     assert [lbl for lbl, _ in _test_commands_for(py_rc)] == ["pytest"]
 
 
+def test_resolve_build_target_and_default_all_ci(tmp_path: Path):
+    from fsdev.ci import resolve_ci_targets
+    from fsdev.planner import resolve_build_target
+
+    cfg = _make_cfg(tmp_path)
+    (tmp_path / "straylight").mkdir()
+    (tmp_path / "fstools").mkdir()
+    (tmp_path / "installer").mkdir()
+
+    assert resolve_build_target(cfg, None) == ("all", "all")
+    assert resolve_build_target(cfg, "tools") == ("tools", "tools")
+    assert resolve_build_target(cfg, "sandbox") == ("sandbox", "sandbox")
+    assert resolve_build_target(cfg, "live") == ("live-iso", "live-iso")
+    assert resolve_build_target(cfg, "live-iso") == ("live-iso", "live-iso")
+    assert resolve_build_target(cfg, "stale") == ("stale", "stale")
+    assert resolve_build_target(cfg, "straylight") == ("tool", "straylight")
+    assert resolve_build_target(cfg, None, pkg="zlib") == ("pkg", "zlib")
+    assert resolve_build_target(cfg, None, pkg="straylight") == ("pkg", "straylight")
+    assert resolve_build_target(cfg, None, pkg_group="base") == ("group", "base")
+    assert resolve_build_target(cfg, None, dependents="openssl") == ("dependents", "openssl")
+
+    with pytest.raises(ValueError):
+        resolve_build_target(cfg, "nonexistent")
+    with pytest.raises(ValueError):
+        resolve_build_target(cfg, None, pkg="zlib", pkg_group="base")
+
+    # resolve_ci_targets defaults to all repos when repo is omitted
+    ci_targets = resolve_ci_targets(cfg)
+    assert {rc.name for rc, _ in ci_targets} == {"straylight", "fstools", "installer"}
+
+
 def test_schema_export_flags(tmp_path: Path):
     import json
 
@@ -200,11 +231,15 @@ def test_schema_export_flags(tmp_path: Path):
     schema = export_schema(main, cfg)
     assert json.loads(json.dumps(schema))["version"] == 1
     by_id = {c["id"]: c for c in schema["commands"]}
+    assert "schema" not in main.commands
+    assert "sandbox" not in main.commands
+    assert "live" not in main.commands
     assert by_id["status"]["read_only"] is True
     assert by_id["pkg verify"]["read_only"] is True
-    assert by_id["pkg build"]["lock_scope"] == "pkg"
-    assert by_id["sandbox build"]["agent_allowed"] is False
-    assert by_id["live run"]["agent_allowed"] is False
+    assert by_id["build"]["lock_scope"] == "pkg"
+    assert by_id["run"]["agent_allowed"] is False
+    assert by_id["shell"]["agent_allowed"] is False
+    assert by_id["clean"]["agent_allowed"] is False
     assert by_id["git tag"]["agent_allowed"] is False
-    inspect_params = {p["name"] for p in by_id["live inspect"]["parameters"]}
+    inspect_params = {p["name"] for p in by_id["disk inspect"]["parameters"]}
     assert "passphrase" not in inspect_params
