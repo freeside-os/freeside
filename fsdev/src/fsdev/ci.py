@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -11,8 +12,6 @@ from fsdev.config import FsdevConfig, RepoConfig, detect_single_repo
 
 
 def _run_step(cmd: list[str], cwd: Path, label: str) -> None:
-    import os
-
     click.secho(f"=== [ci] {label}: {' '.join(cmd)} ===", fg="cyan")
     env = os.environ.copy()
     env.pop("VIRTUAL_ENV", None)

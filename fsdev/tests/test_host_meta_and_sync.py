@@ -70,3 +70,16 @@ checksum = {{ algorithm = "sha256", value = "{other_hash}" }}
     updated = manifest.read_text(encoding="utf-8")
     assert f'value = "{new_hash}"' in updated
     assert f'value = "{other_hash}"' in updated
+
+
+def test_resolve_manifest_version(tmp_path: Path):
+    import pytest
+    from fsdev.builder import _resolve_manifest_version
+
+    manifest = tmp_path / "package.manifest"
+    manifest.write_text('[package]\nname = "straylight"\nversion = "2.3.4"\n', encoding="utf-8")
+    assert _resolve_manifest_version(manifest) == "2.3.4"
+
+    manifest.write_text('[package]\nname = "straylight"\n', encoding="utf-8")
+    with pytest.raises(ValueError, match=r"Missing \[package\]\.version"):
+        _resolve_manifest_version(manifest)

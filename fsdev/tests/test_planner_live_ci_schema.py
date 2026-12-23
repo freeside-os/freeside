@@ -49,14 +49,95 @@ def test_build_plan_live_with_stale_host_and_sandbox(tmp_path: Path):
         "live": {"state": "STALE", "reasons": ["installer changed"], "stale_inputs": [], "missing_inputs": []},
     }
     with patch("fsdev.planner.evaluate_workspace_status", return_value=fake_status):
-        steps = build_plan(cfg, "live")
+        explicit_steps = build_plan(cfg, "live", explicit=True)
+        implicit_steps = build_plan(cfg, "live", explicit=False)
 
-    assert [(s.kind, s.target, s.requires_confirm) for s in steps] == [
+    assert [(s.kind, s.target, s.requires_confirm) for s in explicit_steps] == [
+        ("host_tool", "installer", False),
+        ("sandbox", "sandbox-root.tgz", True),
+        ("package_group", "live-image", True),
+        ("live_iso", "build/freeside-live.iso", False),
+    ]
+    assert [(s.kind, s.target, s.requires_confirm) for s in implicit_steps] == [
         ("host_tool", "installer", False),
         ("sandbox", "sandbox-root.tgz", True),
         ("package_group", "live-image", True),
         ("live_iso", "build/freeside-live.iso", True),
     ]
+
+
+def test_build_plan_pkg_explicit_vs_transitive_fstools_invalidation(tmp_path: Path):
+    cfg = _make_cfg(tmp_path)
+    fresh_status = {
+        "host_tools": {
+            "straylight": {"state": "UP-TO-DATE", "reasons": []},
+            "fstools": {"state": "UP-TO-DATE", "reasons": []},
+            "installer": {"state": "UP-TO-DATE", "reasons": []},
+        },
+        "packages": {"fresh": [], "stale": [], "missing": ["zlib"]},
+        "sandbox": {"state": "UP-TO-DATE", "reasons": []},
+        "live": {"state": "UP-TO-DATE", "reasons": [], "stale_inputs": [], "missing_inputs": []},
+    }
+    with patch("fsdev.planner.evaluate_workspace_status", return_value=fresh_status):
+        steps = build_plan(cfg, "pkg", pkg_name="zlib")
+    assert [(s.kind, s.target, s.requires_confirm) for s in steps] == [
+        ("package", "zlib", False),
+    ]
+
+    # When fstools is stale, sandbox must be transitively invalidated and require confirmation
+    stale_fstools = {
+        **fresh_status,
+        "host_tools": {
+            "straylight": {"state": "UP-TO-DATE", "reasons": []},
+            "fstools": {"state": "STALE", "reasons": ["source changed"]},
+            "installer": {"state": "UP-TO-DATE", "reasons": []},
+        },
+    }
+    with patch("fsdev.planner.evaluate_workspace_status", return_value=stale_fstools):
+        steps2 = build_plan(cfg, "pkg", pkg_name="zlib")
+    assert [(s.kind, s.target, s.requires_confirm) for s in steps2] == [
+        ("host_tool", "fstools", False),
+        ("sandbox", "sandbox-root.tgz", True),
+        ("package", "zlib", False),
+    ]
+
+
+def test_live_update_uki_checks_block_device_and_uses_esp_offset(tmp_path: Path):
+    import tarfile
+    from fsdev.live import live_update_uki
+
+    fake_dev = tmp_path / "fake_dev"
+    fake_dev.write_bytes(b"")
+    cfg = _make_cfg(tmp_path, disk=str(fake_dev))
+    pkg_dir = tmp_path / "build" / "packages"
+    pkg_dir.mkdir(parents=True)
+    uki_src = tmp_path / "freeside.efi"
+    uki_src.write_bytes(b"efi")
+    tar_path = pkg_dir / "linux-uki-6.12.tar.gz"
+    with tarfile.open(tar_path, "w:gz") as tf:
+        tf.add(uki_src, arcname="data/usr/lib/kernel/freeside.efi")
+
+    calls: list[list[str]] = []
+    real_run = __import__("subprocess").run
+
+    def fake_run(cmd, **kwargs):
+        calls.append(list(cmd))
+        if cmd[0] == "tar":
+            return real_run(cmd, **kwargs)
+        return None
+
+    with (
+        patch("fsdev.live.is_block_device", return_value=True),
+        patch("fsdev.live.check_block_device_safe") as mock_safe,
+        patch("fsdev.live.get_esp_offset", return_value=2097152),
+        patch("fsdev.live.subprocess.run", side_effect=fake_run),
+    ):
+        live_update_uki(cfg, yes=True)
+
+    mock_safe.assert_called_once_with(fake_dev, yes=True, non_interactive=False)
+    mcopy_calls = [c for c in calls if c[0] == "mcopy"]
+    assert len(mcopy_calls) == 2
+    assert all(f"{fake_dev}@@2097152" in c for c in mcopy_calls)
 
 
 def test_confirm_and_execute_non_interactive_refuses_heavy(tmp_path: Path):
@@ -125,3 +206,5 @@ def test_schema_export_flags(tmp_path: Path):
     assert by_id["sandbox build"]["agent_allowed"] is False
     assert by_id["live run"]["agent_allowed"] is False
     assert by_id["git tag"]["agent_allowed"] is False
+    inspect_params = {p["name"] for p in by_id["live inspect"]["parameters"]}
+    assert "passphrase" not in inspect_params

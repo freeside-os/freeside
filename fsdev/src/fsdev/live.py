@@ -14,6 +14,9 @@ import click
 
 from fsdev.config import FsdevConfig
 
+_DEFAULT_ESP_OFFSET = 1048576
+_CAT_LINE_LIMIT = 400
+
 
 def resolve_disk_path(cfg: FsdevConfig, disk_override: str | None = None) -> Path:
     raw = disk_override or cfg.live.disk
@@ -32,30 +35,42 @@ def is_block_device(path: Path) -> bool:
         return False
 
 
+def get_esp_offset(disk_path: Path) -> int:
+    """Detect partition 1 start byte offset via sfdisk, defaulting to 1 MiB."""
+    res = subprocess.run(["sfdisk", "-d", str(disk_path)], capture_output=True, text=True)
+    for line in res.stdout.splitlines():
+        if "1 :" in line or "1:" in line:
+            for part in line.split(","):
+                if "start=" in part:
+                    val = part.split("start=")[1].strip()
+                    if val.isdigit() and int(val) > 0:
+                        return int(val) * 512
+    return _DEFAULT_ESP_OFFSET
+
+
+def _echo_truncated(text: str, limit: int = _CAT_LINE_LIMIT) -> None:
+    lines = text.splitlines()
+    click.echo("\n".join(lines[:limit]))
+    if len(lines) > limit:
+        click.echo(f"... [truncated: showing {limit} of {len(lines)} lines]")
+
+
 def check_block_device_safe(path: Path, *, yes: bool = False, non_interactive: bool = False) -> None:
     """Verify no partitions on a block device are mounted and confirm before RW access."""
-    res = subprocess.run(
-        ["lsblk", "-no", "MOUNTPOINT,MODEL,SIZE", str(path)],
+    mp_res = subprocess.run(
+        ["lsblk", "-no", "MOUNTPOINT", str(path)],
         capture_output=True,
         text=True,
         check=False,
     )
-    if res.returncode != 0:
-        raise RuntimeError(f"Failed to inspect block device {path}: {res.stderr.strip()}")
+    if mp_res.returncode != 0:
+        raise RuntimeError(f"Failed to inspect block device {path}: {mp_res.stderr.strip()}")
 
-    lines = [ln for ln in res.stdout.splitlines() if ln.strip()]
-    if lines:
-        mp_res = subprocess.run(
-            ["lsblk", "-no", "MOUNTPOINT", str(path)],
-            capture_output=True,
-            text=True,
-            check=False,
+    mounted = [m.strip() for m in mp_res.stdout.splitlines() if m.strip()]
+    if mounted:
+        raise RuntimeError(
+            f"Refusing to use block device {path}: mounted partition(s) detected at {', '.join(mounted)}"
         )
-        mounted = [m.strip() for m in mp_res.stdout.splitlines() if m.strip()]
-        if mounted:
-            raise RuntimeError(
-                f"Refusing to use block device {path}: mounted partition(s) detected at {', '.join(mounted)}"
-            )
 
     info_res = subprocess.run(
         ["lsblk", "-dno", "NAME,MODEL,SIZE", str(path)],
@@ -193,10 +208,18 @@ def live_clean(cfg: FsdevConfig, *, disk_override: str | None = None) -> None:
         disk_path.unlink()
 
 
-def live_update_uki(cfg: FsdevConfig, *, disk_override: str | None = None) -> None:
+def live_update_uki(
+    cfg: FsdevConfig,
+    *,
+    disk_override: str | None = None,
+    yes: bool = False,
+    non_interactive: bool = False,
+) -> None:
     disk_path = resolve_disk_path(cfg, disk_override)
     if not disk_path.exists():
         raise FileNotFoundError(f"Disk image not found: {disk_path}")
+    if is_block_device(disk_path):
+        check_block_device_safe(disk_path, yes=yes, non_interactive=non_interactive)
 
     tarballs = sorted(
         cfg.output_dir.glob("linux-uki-*.tar.gz"),
@@ -207,6 +230,7 @@ def live_update_uki(cfg: FsdevConfig, *, disk_override: str | None = None) -> No
         raise FileNotFoundError(f"No linux-uki-*.tar.gz found in {cfg.output_dir}")
 
     latest = tarballs[0]
+    offset = get_esp_offset(disk_path)
     click.echo(f"=== [live] Extracting UKI from {latest.name} ===")
     with tempfile.TemporaryDirectory() as tmp:
         subprocess.run(
@@ -218,15 +242,63 @@ def live_update_uki(cfg: FsdevConfig, *, disk_override: str | None = None) -> No
             raise FileNotFoundError(f"No .efi file found in {latest}")
         efi_file = efis[0]
         uki_name = efi_file.name
-        env = os.environ.copy()
-        env["MTOOLS_SKIP_CHECK"] = "1"
-        img_spec = f"{disk_path}@@1048576"
+        env = {**os.environ, "MTOOLS_SKIP_CHECK": "1"}
+        img_spec = f"{disk_path}@@{offset}"
         subprocess.run(["mmd", "-i", img_spec, "::EFI/freeside"], env=env, stderr=subprocess.DEVNULL)
         subprocess.run(["mdel", "-i", img_spec, f"::EFI/freeside/{uki_name}"], env=env, stderr=subprocess.DEVNULL)
         subprocess.run(["mcopy", "-i", img_spec, str(efi_file), f"::EFI/freeside/{uki_name}"], env=env, check=True)
         subprocess.run(["mdel", "-i", img_spec, "::EFI/BOOT/BOOTX64.EFI"], env=env, stderr=subprocess.DEVNULL)
         subprocess.run(["mcopy", "-i", img_spec, str(efi_file), "::EFI/BOOT/BOOTX64.EFI"], env=env, check=True)
     click.echo("=== [live] UKI update complete! ===")
+
+
+def _inspect_esp(disk_path: Path, action: str, req_path: str, mtools_env: dict[str, str]) -> None:
+    offset = get_esp_offset(disk_path)
+    img_spec = f"{disk_path}@@{offset}"
+    if action == "esp-ls":
+        subprocess.run(["mdir", "-i", img_spec, f"::{req_path.lstrip('/')}"], env=mtools_env, check=True)
+    else:
+        res = subprocess.run(
+            ["mtype", "-i", img_spec, f"::{req_path.lstrip('/')}"],
+            env=mtools_env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        _echo_truncated(res.stdout)
+
+
+def _find_luks_partition(loop_dev: str, disk_path: Path) -> str:
+    candidates = [f"{loop_dev}p2", *sorted(str(p) for p in Path("/dev").glob(f"{Path(loop_dev).name}p*"))]
+    for cand in candidates:
+        if Path(cand).exists() and subprocess.run(
+            ["sudo", "-n", "cryptsetup", "isLuks", cand], capture_output=True
+        ).returncode == 0:
+            return cand
+    raise RuntimeError(f"No LUKS2 partition found on {disk_path}")
+
+
+def _mount_btrfs_readonly(mapper_name: str, mnt_dir: str, *, subvol: str, mount_default: bool) -> None:
+    opts = "ro,norecovery" if (mount_default or subvol == "default") else f"ro,norecovery,subvol={subvol}"
+    if subprocess.run(["sudo", "-n", "mount", "-o", opts, f"/dev/mapper/{mapper_name}", mnt_dir], capture_output=True).returncode != 0:
+        fallback = "ro" if (mount_default or subvol == "default") else f"ro,subvol={subvol}"
+        subprocess.run(["sudo", "-n", "mount", "-o", fallback, f"/dev/mapper/{mapper_name}", mnt_dir], check=True)
+
+
+def _run_mounted_inspect_action(action: str, mnt_dir: str, req_path: str) -> None:
+    if action == "summary":
+        subprocess.run(["sudo", "-n", "btrfs", "subvolume", "list", mnt_dir], check=True)
+        subprocess.run(["sudo", "-n", "btrfs", "subvolume", "get-default", mnt_dir], check=True)
+    elif action == "ls":
+        subprocess.run(["ls", "-la", str(Path(mnt_dir) / req_path.lstrip("/"))], check=True)
+    elif action == "cat":
+        target = Path(mnt_dir) / req_path.lstrip("/")
+        _echo_truncated(target.read_text(encoding="utf-8", errors="replace"))
+    elif action == "find":
+        target = Path(mnt_dir) / req_path.lstrip("/")
+        subprocess.run(["find", str(target), "-maxdepth", "4"], check=True)
+    else:
+        raise ValueError(f"Unknown inspect action: {action!r}")
 
 
 def live_inspect(
@@ -245,31 +317,10 @@ def live_inspect(
         raise ValueError(f"Invalid path {req_path!r}: '..' is not allowed.")
 
     pw = passphrase or os.environ.get("LUKS_PASSPHRASE", "")
-    env = os.environ.copy()
-    env["MTOOLS_SKIP_CHECK"] = "1"
+    mtools_env = {**os.environ, "MTOOLS_SKIP_CHECK": "1"}
 
-    def get_esp_offset() -> int:
-        res = subprocess.run(["sfdisk", "-d", str(disk_path)], capture_output=True, text=True)
-        for line in res.stdout.splitlines():
-            if "1 :" in line or "1:" in line:
-                for part in line.split(","):
-                    if "start=" in part:
-                        val = part.split("start=")[1].strip()
-                        if val.isdigit() and int(val) > 0:
-                            return int(val) * 512
-        return 1048576
-
-    if action == "esp-ls":
-        offset = get_esp_offset()
-        subprocess.run(["mdir", "-i", f"{disk_path}@@{offset}", f"::{req_path.lstrip('/')}"], env=env, check=True)
-        return
-    if action == "esp-cat":
-        offset = get_esp_offset()
-        res = subprocess.run(["mtype", "-i", f"{disk_path}@@{offset}", f"::{req_path.lstrip('/')}"], env=env, capture_output=True, text=True, check=True)
-        lines = res.stdout.splitlines()
-        click.echo("\n".join(lines[:400]))
-        if len(lines) > 400:
-            click.echo(f"... [truncated: showing 400 of {len(lines)} lines]")
+    if action in ("esp-ls", "esp-cat"):
+        _inspect_esp(disk_path, action, req_path, mtools_env)
         return
 
     loop_dev = ""
@@ -277,33 +328,25 @@ def live_inspect(
     luks_opened = False
     mnt_dir: str | None = None
 
-    def require_sudo() -> None:
-        if subprocess.run(["sudo", "-n", "true"], capture_output=True).returncode != 0:
-            raise RuntimeError("Passwordless sudo (sudo -n) is required for LUKS2/Btrfs inspection.")
-
     try:
+        has_sudo = subprocess.run(["sudo", "-n", "true"], capture_output=True).returncode == 0
         if action == "summary":
             subprocess.run(["sfdisk", "-l", str(disk_path)], check=True)
-            offset = get_esp_offset()
-            if subprocess.run(["mdir", "-i", f"{disk_path}@@{offset}", "::/EFI"], env=env).returncode != 0:
-                subprocess.run(["mdir", "-i", f"{disk_path}@@{offset}", "::/"], env=env)
-            if subprocess.run(["sudo", "-n", "true"], capture_output=True).returncode != 0:
+            offset = get_esp_offset(disk_path)
+            if subprocess.run(["mdir", "-i", f"{disk_path}@@{offset}", "::/EFI"], env=mtools_env).returncode != 0:
+                subprocess.run(["mdir", "-i", f"{disk_path}@@{offset}", "::/"], env=mtools_env)
+            if not has_sudo:
                 click.echo("=== [inspect] LUKS2 / Btrfs (skipped: passwordless sudo not available) ===")
                 return
 
-        require_sudo()
+        if not has_sudo:
+            raise RuntimeError("Passwordless sudo (sudo -n) is required for LUKS2/Btrfs inspection.")
+
         loop_dev = subprocess.check_output(
             ["sudo", "-n", "losetup", "--read-only", "--partscan", "--find", "--show", str(disk_path)],
             text=True,
         ).strip()
-
-        luks_part = ""
-        for cand in [f"{loop_dev}p2", *sorted(str(p) for p in Path("/dev").glob(f"{Path(loop_dev).name}p*"))]:
-            if Path(cand).exists() and subprocess.run(["sudo", "-n", "cryptsetup", "isLuks", cand], capture_output=True).returncode == 0:
-                luks_part = cand
-                break
-        if not luks_part:
-            raise RuntimeError(f"No LUKS2 partition found on {disk_path}")
+        luks_part = _find_luks_partition(loop_dev, disk_path)
 
         if action == "luks-dump":
             subprocess.run(["sudo", "-n", "cryptsetup", "luksDump", luks_part], check=True)
@@ -324,25 +367,8 @@ def live_inspect(
         )
         luks_opened = True
         mnt_dir = tempfile.mkdtemp()
-        opts = "ro,norecovery" if (action == "summary" or subvol == "default") else f"ro,norecovery,subvol={subvol}"
-        if subprocess.run(["sudo", "-n", "mount", "-o", opts, f"/dev/mapper/{mapper_name}", mnt_dir], capture_output=True).returncode != 0:
-            fallback = "ro" if (action == "summary" or subvol == "default") else f"ro,subvol={subvol}"
-            subprocess.run(["sudo", "-n", "mount", "-o", fallback, f"/dev/mapper/{mapper_name}", mnt_dir], check=True)
-
-        if action == "summary":
-            subprocess.run(["sudo", "-n", "btrfs", "subvolume", "list", mnt_dir], check=True)
-            subprocess.run(["sudo", "-n", "btrfs", "subvolume", "get-default", mnt_dir], check=True)
-        elif action == "ls":
-            subprocess.run(["ls", "-la", str(Path(mnt_dir) / req_path.lstrip("/"))], check=True)
-        elif action == "cat":
-            target = Path(mnt_dir) / req_path.lstrip("/")
-            lines = target.read_text(encoding="utf-8", errors="replace").splitlines()
-            click.echo("\n".join(lines[:400]))
-        elif action == "find":
-            target = Path(mnt_dir) / req_path.lstrip("/")
-            subprocess.run(["find", str(target), "-maxdepth", "4"], check=True)
-        else:
-            raise ValueError(f"Unknown inspect action: {action!r}")
+        _mount_btrfs_readonly(mapper_name, mnt_dir, subvol=subvol, mount_default=(action == "summary"))
+        _run_mounted_inspect_action(action, mnt_dir, req_path)
     finally:
         if mnt_dir:
             subprocess.run(["sudo", "-n", "umount", mnt_dir], capture_output=True)

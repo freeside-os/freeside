@@ -80,3 +80,27 @@ kind = "docs"
 
     assert res.exit_code == 1
     assert seen == ["straylight"]
+
+
+def test_builder_run_captures_unless_failed_or_verbose(capsys):
+    import sys
+    from fsdev.builder import _run
+
+    # 1. Default (verbose=False) suppresses stdout on success
+    _run([sys.executable, "-c", "print('quiet-ok')"], verbose=False)
+    cap1 = capsys.readouterr()
+    assert "quiet-ok" not in cap1.out
+    assert "quiet-ok" not in cap1.err
+
+    # 2. Default (verbose=False) dumps captured output to stderr on failure
+    with pytest.raises(RuntimeError, match="Command failed"):
+        _run([sys.executable, "-c", "print('boom-detail'); raise SystemExit(2)"], verbose=False)
+    cap2 = capsys.readouterr()
+    assert "boom-detail" in cap2.err
+
+    # 3. verbose=True does not capture (passes stdout=None to subprocess.run)
+    with patch("fsdev.builder.subprocess.run") as mock_run:
+        mock_run.return_value.returncode = 0
+        _run(["echo", "hi"], verbose=True)
+        _, kwargs = mock_run.call_args
+        assert "stdout" not in kwargs

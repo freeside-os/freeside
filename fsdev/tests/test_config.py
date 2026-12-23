@@ -118,3 +118,30 @@ optional = true
         cloned.clear()
         setup_workspace(cfg, only=("bootstrap",))
         assert cloned == ["git@github.com:freeside-os/bootstrap.git"]
+
+
+def test_explicit_workspace_ignores_unrelated_straylight_env(tmp_path: Path, monkeypatch):
+    (tmp_path / "freeside.toml").write_text("[workspace]\norg = 'freeside-os'\n", encoding="utf-8")
+    unrelated_pkgs = tmp_path.parent / "unrelated_pkgs"
+    unrelated_build = tmp_path.parent / "unrelated_build"
+
+    monkeypatch.setenv("STRAYLIGHT_PACKAGES_ROOT", str(unrelated_pkgs))
+    monkeypatch.setenv("STRAYLIGHT_BUILDER_ROOT", str(unrelated_build))
+    monkeypatch.delenv("FSDEV_EXPLICIT_BUILD_ROOT", raising=False)
+
+    cfg = load_config(tmp_path, explicit_workspace=True)
+    assert cfg.packages_dir == (tmp_path / "packages").resolve()
+    assert cfg.build_dir == (tmp_path / "build").resolve()
+
+    # When FSDEV_EXPLICIT_BUILD_ROOT=1 is set (e.g. MCP _build_root hook), honor STRAYLIGHT_BUILDER_ROOT
+    monkeypatch.setenv("FSDEV_EXPLICIT_BUILD_ROOT", "1")
+    cfg_explicit_build = load_config(tmp_path, explicit_workspace=True)
+    assert cfg_explicit_build.build_dir == unrelated_build.resolve()
+    assert cfg_explicit_build.packages_dir == (tmp_path / "packages").resolve()
+
+    # Paths inside workspace_root are also honored without FSDEV_EXPLICIT_BUILD_ROOT
+    monkeypatch.delenv("FSDEV_EXPLICIT_BUILD_ROOT", raising=False)
+    inside_build = tmp_path / "custom_build"
+    monkeypatch.setenv("STRAYLIGHT_BUILDER_ROOT", str(inside_build))
+    cfg_inside = load_config(tmp_path, explicit_workspace=True)
+    assert cfg_inside.build_dir == inside_build.resolve()

@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import click
@@ -27,6 +29,18 @@ def _ensure_fstools_importable(cfg: FsdevConfig) -> None:
     fstools_src = str(cfg.repo_dir("fstools") / "src")
     if fstools_src not in sys.path:
         sys.path.insert(0, fstools_src)
+
+
+def _load_package_groups(cfg: FsdevConfig) -> dict[str, str]:
+    """Map package name -> package group from packages/*/package.manifest."""
+    try:
+        _ensure_fstools_importable(cfg)
+        from fstools.pkg import load_all_manifests
+
+        manifests = load_all_manifests(str(cfg.packages_dir))
+        return {name: (m.package.group or "") for name, m in manifests.items()}
+    except Exception:
+        return {}
 
 
 def evaluate_workspace_status(
@@ -69,6 +83,14 @@ def _stale_host_steps(host_status: dict[str, dict[str, Any]], names: tuple[str, 
     return steps
 
 
+def _bad_packages_in_group(
+    stale_pkg_names: set[str],
+    pkg_groups: dict[str, str],
+    group: str,
+) -> list[str]:
+    return sorted(p for p in stale_pkg_names if pkg_groups.get(p) == group)
+
+
 def build_plan(
     cfg: FsdevConfig,
     goal: str,
@@ -76,8 +98,14 @@ def build_plan(
     pkg_name: str | None = None,
     group_name: str | None = None,
     dependents_of: str | None = None,
+    explicit: bool = True,
 ) -> list[PlanStep]:
-    """Compute the minimal ordered build plan for a goal."""
+    """Compute the minimal ordered build plan for a goal.
+
+    When `explicit=True`, the directly requested target runs without prompting,
+    while implicit upstream heavy rebuilds (e.g. a stale compiler sandbox or
+    transitive package groups) still set `requires_confirm=True`.
+    """
     if goal.startswith("host:"):
         repo = goal.split(":", 1)[1]
         host_status = evaluate_host_tools_status(cfg)
@@ -90,68 +118,138 @@ def build_plan(
     live_status = status["live"]
 
     stale_pkg_names = {p for p, _ in pkg_status["stale"]} | set(pkg_status["missing"])
+    pkg_groups = _load_package_groups(cfg)
     steps: list[PlanStep] = []
 
     if goal == "sandbox":
-        steps.extend(_stale_host_steps(host_status, ("fstools", "straylight")))
-        # Check if any base/builder packages are stale or missing
+        host_steps = _stale_host_steps(host_status, ("fstools", "straylight"))
+        steps.extend(host_steps)
+        host_rebuilt = {s.target for s in host_steps}
+        if "fstools" in host_rebuilt:
+            stale_pkg_names = stale_pkg_names | {"fstools"}
+            pkg_groups.setdefault("fstools", "builder")
+
         for grp in ("base", "builder"):
-            grp_status = evaluate_workspace_status(cfg, group=grp)["packages"]
-            grp_bad = len(grp_status["stale"]) + len(grp_status["missing"])
-            if grp_bad:
+            bad = _bad_packages_in_group(stale_pkg_names, pkg_groups, grp)
+            if bad:
                 steps.append(
                     PlanStep(
                         kind="package_group",
                         target=grp,
-                        reason=f"{grp_bad} stale/missing package(s) in '{grp}'",
+                        reason=f"{len(bad)} stale/missing package(s) in '{grp}'",
                         requires_confirm=True,
                     )
                 )
         if sandbox_status["state"] != "UP-TO-DATE" or any(s.kind == "package_group" for s in steps):
             reason = "; ".join(sandbox_status.get("reasons", [])) or "input packages rebuilt"
-            steps.append(PlanStep(kind="sandbox", target="sandbox-root.tgz", reason=reason, requires_confirm=True))
+            steps.append(
+                PlanStep(
+                    kind="sandbox",
+                    target="sandbox-root.tgz",
+                    reason=reason,
+                    requires_confirm=not explicit,
+                )
+            )
         return steps
 
     if goal == "pkg":
-        steps.extend(_stale_host_steps(host_status, ("straylight", "fstools")))
-        if sandbox_status["state"] != "UP-TO-DATE":
-            reason = "; ".join(sandbox_status.get("reasons", [])) or sandbox_status["state"]
+        host_steps = _stale_host_steps(host_status, ("straylight", "fstools"))
+        steps.extend(host_steps)
+        host_rebuilt = {s.target for s in host_steps}
+        sandbox_stale = sandbox_status["state"] != "UP-TO-DATE" or "fstools" in host_rebuilt
+        if sandbox_stale:
+            reason = (
+                "; ".join(sandbox_status.get("reasons", []))
+                or ("fstools host tool rebuilt (sandbox input invalidated)" if "fstools" in host_rebuilt else sandbox_status["state"])
+            )
             steps.append(PlanStep(kind="sandbox", target="sandbox-root.tgz", reason=reason, requires_confirm=True))
         if pkg_name:
-            steps.append(PlanStep(kind="package", target=pkg_name, reason="requested package build", requires_confirm=True))
+            steps.append(
+                PlanStep(
+                    kind="package",
+                    target=pkg_name,
+                    reason="requested package build",
+                    requires_confirm=not explicit,
+                )
+            )
         elif group_name:
-            steps.append(PlanStep(kind="package_group", target=group_name, reason="requested group build", requires_confirm=True))
-        elif dependents_of:
-            steps.append(PlanStep(kind="package_group", target=f"--dependents:{dependents_of}", reason="requested dependents build", requires_confirm=True))
-        else:
-            if stale_pkg_names:
-                steps.append(PlanStep(kind="package_group", target="--stale", reason=f"{len(stale_pkg_names)} stale/missing package(s)", requires_confirm=True))
-        return steps
-
-    if goal == "live":
-        steps.extend(_stale_host_steps(host_status, ("straylight", "fstools", "installer")))
-        # If host tools changed, their packages (straylight, fstools, freeside-installer) will become stale
-        host_tool_rebuilt = {s.target for s in steps}
-        live_inputs_bad = bool(live_status.get("stale_inputs") or live_status.get("missing_inputs"))
-        live_needs_pkg_build = live_inputs_bad or bool(host_tool_rebuilt)
-
-        if live_needs_pkg_build and sandbox_status["state"] != "UP-TO-DATE":
-            reason = "; ".join(sandbox_status.get("reasons", [])) or sandbox_status["state"]
-            steps.append(PlanStep(kind="sandbox", target="sandbox-root.tgz", reason=reason, requires_confirm=True))
-
-        if live_needs_pkg_build:
             steps.append(
                 PlanStep(
                     kind="package_group",
-                    target="live-image",
-                    reason="live-image / host-tool package inputs stale or missing",
-                    requires_confirm=True,
+                    target=group_name,
+                    reason="requested group build",
+                    requires_confirm=not explicit,
                 )
             )
+        elif dependents_of:
+            steps.append(
+                PlanStep(
+                    kind="package_group",
+                    target=f"--dependents:{dependents_of}",
+                    reason="requested dependents build",
+                    requires_confirm=not explicit,
+                )
+            )
+        elif stale_pkg_names:
+            steps.append(
+                PlanStep(
+                    kind="package_group",
+                    target="--stale",
+                    reason=f"{len(stale_pkg_names)} stale/missing package(s)",
+                    requires_confirm=not explicit,
+                )
+            )
+        return steps
+
+    if goal == "live":
+        host_steps = _stale_host_steps(host_status, ("straylight", "fstools", "installer"))
+        steps.extend(host_steps)
+        host_rebuilt = {s.target for s in host_steps}
+        live_inputs_bad = bool(live_status.get("stale_inputs") or live_status.get("missing_inputs"))
+        live_needs_pkg_build = live_inputs_bad or bool(host_rebuilt)
+
+        sandbox_stale = sandbox_status["state"] != "UP-TO-DATE" or "fstools" in host_rebuilt
+        if live_needs_pkg_build and sandbox_stale:
+            reason = (
+                "; ".join(sandbox_status.get("reasons", []))
+                or ("fstools host tool rebuilt (sandbox input invalidated)" if "fstools" in host_rebuilt else sandbox_status["state"])
+            )
+            steps.append(PlanStep(kind="sandbox", target="sandbox-root.tgz", reason=reason, requires_confirm=True))
+
+        if live_needs_pkg_build:
+            # Schedule stale configured live groups (e.g. base, system) plus live-image
+            planned_groups: list[str] = []
+            for grp in cfg.live.groups:
+                if _bad_packages_in_group(stale_pkg_names, pkg_groups, grp):
+                    planned_groups.append(grp)
+                    steps.append(
+                        PlanStep(
+                            kind="package_group",
+                            target=grp,
+                            reason=f"stale/missing package(s) in live group '{grp}'",
+                            requires_confirm=True,
+                        )
+                    )
+            if "live-image" not in planned_groups:
+                steps.append(
+                    PlanStep(
+                        kind="package_group",
+                        target="live-image",
+                        reason="live-image / host-tool package inputs stale or missing",
+                        requires_confirm=True,
+                    )
+                )
 
         if live_status["state"] != "UP-TO-DATE" or live_needs_pkg_build:
             reason = "; ".join(live_status.get("reasons", [])) or "upstream packages rebuilt"
-            steps.append(PlanStep(kind="live_iso", target=cfg.live.iso, reason=reason, requires_confirm=True))
+            steps.append(
+                PlanStep(
+                    kind="live_iso",
+                    target=cfg.live.iso,
+                    reason=reason,
+                    requires_confirm=not explicit,
+                )
+            )
         return steps
 
     raise ValueError(f"Unknown plan goal: {goal!r}")
@@ -165,6 +263,17 @@ def is_non_interactive(flag: bool) -> bool:
     return not sys.stdin.isatty()
 
 
+def _chown_artifact_to_user(path: Path) -> None:
+    if not path.exists():
+        return
+    uid, gid = os.getuid(), os.getgid()
+    subprocess.run(
+        ["sudo", "chown", f"{uid}:{gid}", str(path)],
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+
+
 def confirm_and_execute(
     cfg: FsdevConfig,
     steps: list[PlanStep],
@@ -174,6 +283,7 @@ def confirm_and_execute(
     dry_run: bool = False,
     non_interactive: bool = False,
     keep_sandbox: bool = False,
+    verbose: bool = False,
 ) -> None:
     if not steps:
         click.secho("All targets are UP-TO-DATE.", fg="green")
@@ -214,7 +324,7 @@ def confirm_and_execute(
     for step in steps:
         click.secho(f"==> Executing {step.kind}: {step.target}", fg="cyan", bold=True)
         if step.kind == "host_tool":
-            build_host_repo(cfg, step.target)
+            build_host_repo(cfg, step.target, verbose=verbose)
         elif step.kind == "package":
             with build_lock(cfg.build_dir, "pkg"):
                 run_straylight_pkg_build(cfg, ["--pkg", step.target], keep_sandbox=keep_sandbox)
@@ -245,9 +355,5 @@ def confirm_and_execute(
                 for grp in cfg.live.groups:
                     args.extend(["--groups", grp])
                 run_fstools_cmd(cfg, args, use_sudo=True)
-                iso_path = cfg.workspace_root / cfg.live.iso
-                live_meta = cfg.build_dir / "meta" / "live-info.toml"
-                uid, gid = os.getuid(), os.getgid()
-                for p in (iso_path, live_meta):
-                    if p.exists():
-                        os.system(f"sudo chown {uid}:{gid} {str(p)!r} 2>/dev/null || true")
+                _chown_artifact_to_user(cfg.workspace_root / cfg.live.iso)
+                _chown_artifact_to_user(cfg.build_dir / "meta" / "live-info.toml")

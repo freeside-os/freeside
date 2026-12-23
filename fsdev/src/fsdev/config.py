@@ -69,25 +69,34 @@ class FsdevConfig:
     workspace: WorkspaceConfig
     repos: dict[str, RepoConfig]
     live: LiveConfig
+    explicit_workspace: bool = False
+
+    def _allow_build_env_override(self, env_path: Path) -> bool:
+        if not self.explicit_workspace:
+            return True
+        if os.environ.get("FSDEV_EXPLICIT_BUILD_ROOT") == "1":
+            return True
+        return env_path.resolve().is_relative_to(self.workspace_root.resolve())
 
     @property
     def build_dir(self) -> Path:
         env = os.environ.get("STRAYLIGHT_BUILDER_ROOT")
-        if env:
+        if env and self._allow_build_env_override(Path(env)):
             return Path(env)
         return self.workspace_root / self.workspace.build_dir
 
     @property
     def packages_dir(self) -> Path:
-        env = os.environ.get("STRAYLIGHT_PACKAGES_ROOT")
-        if env:
-            return Path(env)
+        if not self.explicit_workspace:
+            env = os.environ.get("STRAYLIGHT_PACKAGES_ROOT")
+            if env:
+                return Path(env)
         return self.workspace_root / self.workspace.packages_dir
 
     @property
     def output_dir(self) -> Path:
         env = os.environ.get("STRAYLIGHT_BUILDER_OUTPUT_ROOT")
-        if env:
+        if env and self._allow_build_env_override(Path(env)):
             return Path(env)
         return self.workspace_root / self.workspace.output_dir
 
@@ -154,7 +163,38 @@ def _parse_repo(name: str, raw: dict[str, Any]) -> RepoConfig:
     )
 
 
-def load_config(workspace_root: Path | None = None) -> FsdevConfig:
+def _parse_live_config(live_raw: dict[str, Any]) -> LiveConfig:
+    qemu_raw = live_raw.get("qemu", {})
+    net_raw = qemu_raw.get("network", {})
+    qemu_net = QemuNetworkConfig(
+        mode=str(net_raw.get("mode", "user")),
+        model=str(net_raw.get("model", "virtio-net-pci")),
+        hostfwd=tuple(str(x) for x in net_raw.get("hostfwd", ["tcp::2222-:22"])),
+        bridge=str(net_raw.get("bridge", "")),
+    )
+    qemu = QemuConfig(
+        memory=str(qemu_raw.get("memory", "2G")),
+        cpus=int(qemu_raw.get("cpus", 2)),
+        ovmf=str(qemu_raw.get("ovmf", "/usr/share/ovmf/x64/OVMF.4m.fd")),
+        accel=str(qemu_raw.get("accel", "auto")),
+        display=str(qemu_raw.get("display", "nographic")),
+        extra_args=tuple(str(x) for x in qemu_raw.get("extra_args", [])),
+        network=qemu_net,
+    )
+    return LiveConfig(
+        iso=str(live_raw.get("iso", "build/freeside-live.iso")),
+        disk=str(live_raw.get("disk", "build/disk.img")),
+        disk_size=str(live_raw.get("disk_size", "10G")),
+        groups=tuple(str(g) for g in live_raw.get("groups", ["base", "system"])),
+        qemu=qemu,
+    )
+
+
+def load_config(
+    workspace_root: Path | None = None,
+    *,
+    explicit_workspace: bool = False,
+) -> FsdevConfig:
     root = workspace_root.resolve() if workspace_root else find_workspace_root()
     if root is None:
         raise FileNotFoundError(
@@ -180,42 +220,15 @@ def load_config(workspace_root: Path | None = None) -> FsdevConfig:
         packages_dir=str(ws_raw.get("packages_dir", "packages")),
         output_dir=str(ws_raw.get("output_dir", "build/packages")),
     )
-
-    repos: dict[str, RepoConfig] = {}
-    for name, raw in data.get("repos", {}).items():
-        repos[name] = _parse_repo(name, raw)
-
-    live_raw = data.get("live", {})
-    qemu_raw = live_raw.get("qemu", {})
-    net_raw = qemu_raw.get("network", {})
-    qemu_net = QemuNetworkConfig(
-        mode=str(net_raw.get("mode", "user")),
-        model=str(net_raw.get("model", "virtio-net-pci")),
-        hostfwd=tuple(str(x) for x in net_raw.get("hostfwd", ["tcp::2222-:22"])),
-        bridge=str(net_raw.get("bridge", "")),
-    )
-    qemu = QemuConfig(
-        memory=str(qemu_raw.get("memory", "2G")),
-        cpus=int(qemu_raw.get("cpus", 2)),
-        ovmf=str(qemu_raw.get("ovmf", "/usr/share/ovmf/x64/OVMF.4m.fd")),
-        accel=str(qemu_raw.get("accel", "auto")),
-        display=str(qemu_raw.get("display", "nographic")),
-        extra_args=tuple(str(x) for x in qemu_raw.get("extra_args", [])),
-        network=qemu_net,
-    )
-    live = LiveConfig(
-        iso=str(live_raw.get("iso", "build/freeside-live.iso")),
-        disk=str(live_raw.get("disk", "build/disk.img")),
-        disk_size=str(live_raw.get("disk_size", "10G")),
-        groups=tuple(str(g) for g in live_raw.get("groups", ["base", "system"])),
-        qemu=qemu,
-    )
+    repos = {name: _parse_repo(name, raw) for name, raw in data.get("repos", {}).items()}
+    live = _parse_live_config(data.get("live", {}))
 
     return FsdevConfig(
         workspace_root=root,
         workspace=ws,
         repos=repos,
         live=live,
+        explicit_workspace=explicit_workspace,
     )
 
 

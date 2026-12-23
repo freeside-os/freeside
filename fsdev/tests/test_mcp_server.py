@@ -8,6 +8,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from fsdev.config import load_config
 from fsdev.locks import build_lock
 from fsdev.mcp_server import FsdevMcpServer, build_cli_argv
@@ -56,6 +58,14 @@ def test_build_lock_creates_lock_file(tmp_path: Path):
         assert not (bdir / ".locks" / "None.lock").exists()
 
 
+def test_build_lock_rejects_invalid_scope(tmp_path: Path):
+    bdir = tmp_path / "build"
+    for bad in ("../evil", "bad/scope", "pkg;rm", "..", "UPPER"):
+        with pytest.raises(ValueError, match="Invalid build lock scope"):
+            with build_lock(bdir, bad):
+                pass
+
+
 def test_build_cli_argv_with_worktree_hooks(tmp_path: Path):
     cfg = _make_cfg(tmp_path)
     srv = FsdevMcpServer(cfg, fsdev_exe="/usr/bin/fsdev")
@@ -72,8 +82,69 @@ def test_build_cli_argv_with_worktree_hooks(tmp_path: Path):
     assert cwd == wt.resolve()
     assert argv == ["/usr/bin/fsdev", "--non-interactive", "--workspace", str(wt.resolve()), "pkg", "verify", "zlib"]
     assert env["FSDEV_NON_INTERACTIVE"] == "1"
+    assert env["FSDEV_EXPLICIT_BUILD_ROOT"] == "1"
     assert env["STRAYLIGHT_BUILDER_ROOT"] == str(broot.resolve())
     assert env["STRAYLIGHT_PACKAGES_ROOT"] == str(wt.resolve() / "packages")
+
+    # Verify renamed Click options resolve to their real CLI flags (--all, --group)
+    argv_all, _, _ = build_cli_argv(
+        tool,
+        {"verify_all": True},
+        default_workspace=cfg.workspace_root,
+        fsdev_exe="/usr/bin/fsdev",
+    )
+    assert "--all" in argv_all
+    assert "--verify-all" not in argv_all
+
+    build_tool = srv.tools_by_name["fsdev_pkg_build"]
+    argv_grp, _, _ = build_cli_argv(
+        build_tool,
+        {"group_name": "base"},
+        default_workspace=cfg.workspace_root,
+        fsdev_exe="/usr/bin/fsdev",
+    )
+    assert argv_grp[-2:] == ["--group", "base"]
+
+
+def test_build_cli_argv_enforces_allowed_roots(tmp_path: Path):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    extra = tmp_path / "worktrees"
+    extra.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+
+    cfg = _make_cfg(ws)
+    srv = FsdevMcpServer(cfg, fsdev_exe="/usr/bin/fsdev")
+    tool = srv.tools_by_name["fsdev_pkg_verify"]
+
+    with pytest.raises(ValueError, match="outside allowed root"):
+        build_cli_argv(
+            tool,
+            {"_workspace": str(outside)},
+            default_workspace=cfg.workspace_root,
+            fsdev_exe="/usr/bin/fsdev",
+        )
+
+    with pytest.raises(ValueError, match="outside allowed root"):
+        build_cli_argv(
+            tool,
+            {"_build_root": str(outside)},
+            default_workspace=cfg.workspace_root,
+            fsdev_exe="/usr/bin/fsdev",
+        )
+
+    wt = extra / "task-1"
+    argv, cwd, env = build_cli_argv(
+        tool,
+        {"_workspace": str(wt), "_build_root": str(extra / "b1")},
+        default_workspace=cfg.workspace_root,
+        fsdev_exe="/usr/bin/fsdev",
+        allowed_roots=(cfg.workspace_root, extra),
+    )
+    assert cwd == wt.resolve()
+    assert env["STRAYLIGHT_BUILDER_ROOT"] == str((extra / "b1").resolve())
+    assert "--workspace" in argv
 
 
 def test_mcp_initialize_tools_list_and_filtering(tmp_path: Path):

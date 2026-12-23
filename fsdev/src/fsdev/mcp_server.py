@@ -11,7 +11,7 @@ from typing import Any, Awaitable, Callable
 
 from fsdev import __version__
 from fsdev.config import FsdevConfig
-from fsdev.schema import export_schema
+from fsdev.schema import export_schema, resolve_option_flag
 
 MCP_PROTOCOL_VERSION = "2024-11-05"
 
@@ -21,9 +21,16 @@ SubprocessRunner = Callable[
 ]
 
 
+def _jsonrpc_ok(req_id: Any, result: dict[str, Any]) -> dict[str, Any]:
+    return {"jsonrpc": "2.0", "id": req_id, "result": result}
+
+
+def _jsonrpc_error(req_id: Any, code: int, message: str) -> dict[str, Any]:
+    return {"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}}
+
+
 def _param_json_schema(p: dict[str, Any]) -> dict[str, Any]:
-    ptype = p.get("type", "string")
-    prop: dict[str, Any] = {"type": ptype}
+    prop: dict[str, Any] = {"type": p.get("type", "string")}
     if p.get("help"):
         prop["description"] = p["help"]
     if p.get("default") is not None:
@@ -45,7 +52,6 @@ def build_mcp_tools(schema_payload: dict[str, Any], *, include_all: bool = False
             if p.get("required"):
                 required.append(pname)
 
-        # Optional hook parameters for isolated worktree execution
         properties["_workspace"] = {
             "type": "string",
             "description": "Optional workspace root override (e.g. a Wintermute worktree path).",
@@ -83,23 +89,39 @@ def build_mcp_tools(schema_payload: dict[str, Any], *, include_all: bool = False
     return tools
 
 
+def _validate_allowed_path(path: Path, allowed_roots: tuple[Path, ...], label: str) -> Path:
+    resolved = path.resolve()
+    for root in allowed_roots:
+        if resolved.is_relative_to(root.resolve()):
+            return resolved
+    roots_str = ", ".join(str(r) for r in allowed_roots)
+    raise ValueError(f"{label} {resolved} is outside allowed root(s): {roots_str}")
+
+
 def build_cli_argv(
     tool_def: dict[str, Any],
     arguments: dict[str, Any],
     *,
     default_workspace: Path,
+    allowed_roots: tuple[Path, ...] | None = None,
     fsdev_exe: str | None = None,
 ) -> tuple[list[str], Path, dict[str, str]]:
     """Translate MCP tool arguments into `(argv, cwd, env)` for `fsdev`."""
     meta = tool_def["_meta"]
+    roots = allowed_roots if allowed_roots is not None else (default_workspace.resolve(),)
     ws_raw = arguments.get("_workspace")
-    ws_path = Path(str(ws_raw)).resolve() if ws_raw else default_workspace.resolve()
+    ws_path = (
+        _validate_allowed_path(Path(str(ws_raw)), roots, "_workspace")
+        if ws_raw
+        else default_workspace.resolve()
+    )
 
     env = os.environ.copy()
     env["FSDEV_NON_INTERACTIVE"] = "1"
     build_root = arguments.get("_build_root")
     if build_root:
-        bpath = Path(str(build_root)).resolve()
+        bpath = _validate_allowed_path(Path(str(build_root)), roots, "_build_root")
+        env["FSDEV_EXPLICIT_BUILD_ROOT"] = "1"
         env["STRAYLIGHT_PACKAGES_ROOT"] = str(ws_path / "packages")
         env["STRAYLIGHT_BUILDER_ROOT"] = str(bpath)
         env["STRAYLIGHT_BUILDER_OUTPUT_ROOT"] = str(bpath / "packages")
@@ -113,7 +135,7 @@ def build_cli_argv(
             continue
         val = arguments[pname]
         if p.get("kind") == "option":
-            flag = f"--{pname.replace('_', '-')}"
+            flag = resolve_option_flag(p)
             if p.get("type") == "boolean":
                 if bool(val):
                     argv.append(flag)
@@ -147,7 +169,7 @@ async def _default_subprocess_runner(
             proc.terminate()
             try:
                 await asyncio.wait_for(proc.wait(), timeout=3.0)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 proc.kill()
                 await proc.wait()
         raise
@@ -161,6 +183,7 @@ class FsdevMcpServer:
         cfg: FsdevConfig | None,
         *,
         include_all: bool = False,
+        allowed_roots: tuple[Path, ...] | None = None,
         subprocess_runner: SubprocessRunner | None = None,
         fsdev_exe: str | None = None,
     ) -> None:
@@ -168,6 +191,8 @@ class FsdevMcpServer:
 
         self.cfg = cfg
         self.default_workspace = cfg.workspace_root if cfg else Path.cwd().resolve()
+        extra = tuple(r.resolve() for r in (allowed_roots or ()))
+        self.allowed_roots = (self.default_workspace.resolve(), *extra)
         self.schema_payload = export_schema(main, cfg)
         self.tools = build_mcp_tools(self.schema_payload, include_all=include_all)
         self.tools_by_name = {t["name"]: t for t in self.tools}
@@ -195,59 +220,38 @@ class FsdevMcpServer:
             name = str(params.get("name") or "")
             tool_def = self.tools_by_name.get(name)
             if tool_def is None:
-                await self._send(
-                    writer,
-                    {
-                        "jsonrpc": "2.0",
-                        "id": req_id,
-                        "error": {"code": -32602, "message": f"Unknown tool: {name}"},
-                    },
-                )
+                await self._send(writer, _jsonrpc_error(req_id, -32602, f"Unknown tool: {name}"))
                 return
 
             arguments = params.get("arguments") or {}
             if not isinstance(arguments, dict):
-                await self._send(
-                    writer,
-                    {
-                        "jsonrpc": "2.0",
-                        "id": req_id,
-                        "error": {"code": -32602, "message": "arguments must be an object"},
-                    },
-                )
+                await self._send(writer, _jsonrpc_error(req_id, -32602, "arguments must be an object"))
                 return
 
             argv, cwd, env = build_cli_argv(
                 tool_def,
                 arguments,
                 default_workspace=self.default_workspace,
+                allowed_roots=self.allowed_roots,
                 fsdev_exe=self.fsdev_exe,
             )
             rc, text = await self.subprocess_runner(argv, cwd, env)
             await self._send(
                 writer,
-                {
-                    "jsonrpc": "2.0",
-                    "id": req_id,
-                    "result": {
-                        "content": [{"type": "text", "text": text}],
-                        "isError": rc != 0,
-                    },
-                },
+                _jsonrpc_ok(
+                    req_id,
+                    {"content": [{"type": "text", "text": text}], "isError": rc != 0},
+                ),
             )
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             await self._send(
                 writer,
-                {
-                    "jsonrpc": "2.0",
-                    "id": req_id,
-                    "result": {
-                        "content": [{"type": "text", "text": f"Error: {exc}"}],
-                        "isError": True,
-                    },
-                },
+                _jsonrpc_ok(
+                    req_id,
+                    {"content": [{"type": "text", "text": f"Error: {exc}"}], "isError": True},
+                ),
             )
         finally:
             self._in_flight.pop(req_id, None)
@@ -258,57 +262,35 @@ class FsdevMcpServer:
         params = msg.get("params") or {}
 
         if method == "notifications/cancelled":
-            target_id = params.get("requestId")
-            task = self._in_flight.get(target_id)
+            task = self._in_flight.get(params.get("requestId"))
             if task is not None and not task.done():
                 task.cancel()
             return
 
-        if method == "notifications/initialized":
-            return
-
-        if req_id is None:
+        if method == "notifications/initialized" or req_id is None:
             return
 
         if method == "initialize":
             await self._send(
                 writer,
-                {
-                    "jsonrpc": "2.0",
-                    "id": req_id,
-                    "result": {
+                _jsonrpc_ok(
+                    req_id,
+                    {
                         "protocolVersion": MCP_PROTOCOL_VERSION,
                         "capabilities": {"tools": {}},
                         "serverInfo": {"name": "fsdev", "version": __version__},
                     },
-                },
+                ),
             )
-            return
-
-        if method == "ping":
-            await self._send(writer, {"jsonrpc": "2.0", "id": req_id, "result": {}})
-            return
-
-        if method == "tools/list":
-            await self._send(
-                writer,
-                {"jsonrpc": "2.0", "id": req_id, "result": {"tools": self.tools}},
-            )
-            return
-
-        if method == "tools/call":
+        elif method == "ping":
+            await self._send(writer, _jsonrpc_ok(req_id, {}))
+        elif method == "tools/list":
+            await self._send(writer, _jsonrpc_ok(req_id, {"tools": self.tools}))
+        elif method == "tools/call":
             task = asyncio.create_task(self._handle_call_tool(req_id, params, writer))
             self._in_flight[req_id] = task
-            return
-
-        await self._send(
-            writer,
-            {
-                "jsonrpc": "2.0",
-                "id": req_id,
-                "error": {"code": -32601, "message": f"Method not found: {method}"},
-            },
-        )
+        else:
+            await self._send(writer, _jsonrpc_error(req_id, -32601, f"Method not found: {method}"))
 
     async def serve_streams(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
@@ -323,14 +305,7 @@ class FsdevMcpServer:
             try:
                 msg = json.loads(line)
             except json.JSONDecodeError as exc:
-                await self._send(
-                    writer,
-                    {
-                        "jsonrpc": "2.0",
-                        "id": None,
-                        "error": {"code": -32700, "message": f"Parse error: {exc}"},
-                    },
-                )
+                await self._send(writer, _jsonrpc_error(None, -32700, f"Parse error: {exc}"))
                 continue
             await self.handle_message(msg, writer)
 
@@ -338,7 +313,12 @@ class FsdevMcpServer:
             await asyncio.gather(*list(self._in_flight.values()), return_exceptions=True)
 
 
-async def serve_stdio(cfg: FsdevConfig | None, *, include_all: bool = False) -> None:
+async def serve_stdio(
+    cfg: FsdevConfig | None,
+    *,
+    include_all: bool = False,
+    allowed_roots: tuple[Path, ...] = (),
+) -> None:
     loop = asyncio.get_running_loop()
     reader = asyncio.StreamReader()
     protocol = asyncio.StreamReaderProtocol(reader)
@@ -349,7 +329,7 @@ async def serve_stdio(cfg: FsdevConfig | None, *, include_all: bool = False) -> 
     )
     writer = asyncio.StreamWriter(w_transport, w_protocol, reader, loop)
 
-    server = FsdevMcpServer(cfg, include_all=include_all)
+    server = FsdevMcpServer(cfg, include_all=include_all, allowed_roots=allowed_roots)
     try:
         await server.serve_streams(reader, writer)
     finally:
