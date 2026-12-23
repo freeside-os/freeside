@@ -10,7 +10,7 @@ output_dir = "build/packages"
 [repos.straylight]
 kind = "rust"
 binaries = ["straylight", "straylightd", "straylight-registry"]
-package_sync = { pkg = "straylight", mode = "source-tarball", archive = "straylight-1.0.0.tar.gz" }
+package_sync = { pkg = "straylight", mode = "source-tarball" }
 
 [repos.fstools]
 kind = "python-pex"
