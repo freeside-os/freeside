@@ -77,7 +77,7 @@ Freeside OS bootstrapping is a two-stage process:
 * **Stage 1: Pure Sandbox Recompilation & Assembly**
   To rebuild stale `base` and `builder` packages inside the isolated Freeside sandbox and assemble a pure environment:
   ```bash
-  fsdev sandbox build
+  fsdev build sandbox
   ```
   This assembles the compiled `base` and `builder` packages into the final, pure `build/sandbox-root.tgz`.
 
@@ -92,9 +92,10 @@ This compiles the host tools (`straylight`, `fstools`, `installer`) into `build/
 Use `fsdev` to plan and build only stale targets:
 ```bash
 fsdev status              # Inspect freshness across host tools, packages, sandbox, and Live ISO
-fsdev plan live           # Preview minimal DAG rebuild plan
-fsdev pkg build <name>    # Build a package inside systemd-nspawn (supports --keep-sandbox)
-fsdev live run            # Build stale artifacts and boot QEMU (--installed boots disk directly)
+fsdev plan                # Preview minimal DAG rebuild plan
+fsdev build --pkg <name>  # Build a package inside systemd-nspawn (supports --keep-sandbox)
+fsdev build live-iso      # Build Live ISO
+fsdev run                 # Build stale artifacts and boot QEMU (--installed boots disk directly)
 ```
 
 ### 4. Output Artifacts
@@ -106,8 +107,7 @@ Once completed, the final package will be created in:
 ### 5. Cleaning the Workspace
 To purge transient host tool caches and intermediate build directories:
 ```bash
-fsdev clean
-fsdev live clean
+fsdev clean               # tools (default) | sandbox | live | packages | all
 ```
 
 ---

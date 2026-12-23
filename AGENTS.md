@@ -55,8 +55,8 @@ freeside/                        # Local Workspace Root (git@github.com:freeside
 ### 4.2 Local Compilation Commands
 1. **Check Workspace Freshness:** `fsdev status` (Shows host tools, packages, sandbox, and Live ISO freshness).
 2. **Build Host Tools:** `fsdev build tools` (or `fsdev build straylight`, `fsdev build fstools`, `fsdev build installer`).
-3. **Bootstrap Sandbox:** `fsdev sandbox build` (Rebuilds stale `base`/`builder` packages if needed and assembles `build/sandbox-root.tgz`).
-4. **Build Package:** `fsdev pkg build <package-name>` (or `sudo -E build/straylight pkg build --pkg <package-name>` directly).
+3. **Bootstrap Sandbox:** `fsdev build sandbox` (Rebuilds stale `base`/`builder` packages if needed and assembles `build/sandbox-root.tgz`).
+4. **Build Package:** `fsdev build --pkg <package-name>` (or `fsdev build --pkg-group <group>`).
    *Reference:* See [Live Image Build Guide](docs/guides/live_image_build.md) and [fsdev Specification](docs/specifications/fsdev.md).
 
 ### 4.3 Package Recipe Standards & Wintermute Agent
