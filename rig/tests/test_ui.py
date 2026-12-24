@@ -9,7 +9,7 @@ import pytest
 from rich.console import Console
 
 from rig.core.runner import run_cmd
-from rig.core.ui import StepRunner, StepSkipped, extract_metric
+from rig.core.ui import StepRunner, StepSkipped, _sanitize_tail_line, extract_metric
 
 
 def test_extract_metric_pytest_cargo_ruff_fmt():
@@ -118,3 +118,21 @@ def test_step_runner_tty_mode_renders_summary_table():
     assert "all checks passed" in text
     assert "bootstrap" in text
     assert "SKIP" in text
+
+
+def test_sanitize_tail_line_and_tail_cleared_after_step():
+    assert _sanitize_tail_line("step1\rstep2\t\x1b[32mok\x1b[0m\x08\n") == "step2 ok"
+
+    console = Console(force_terminal=True, record=True, width=100)
+    with StepRunner(
+        title="Build",
+        total=1,
+        console=console,
+        is_tty=True,
+        github_actions=False,
+    ) as runner:
+        runner.run_step(
+            "live_iso",
+            lambda: run_cmd([sys.executable, "-c", "print('line1\\t\\x1b[33mwarn\\x1b[0m')"]) or None,
+        )
+        assert list(runner._tail) == []

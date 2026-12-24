@@ -121,6 +121,16 @@ def extract_metric(output: str, *, failed: bool = False) -> str:
     return "failed" if failed else ""
 
 
+_CTRL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]+")
+
+
+def _sanitize_tail_line(raw: str) -> str:
+    """Normalize carriage returns, ANSI escapes, tabs, and control chars to a single safe line."""
+    segment = raw.rstrip("\r\n").split("\r")[-1]
+    plain = Text.from_ansi(segment).plain
+    return _CTRL_CHARS_RE.sub(" ", plain).rstrip()
+
+
 def _write_failure_log(log_dir: Path, op_slug: str, step_name: str, output: str) -> Path:
     log_dir.mkdir(parents=True, exist_ok=True)
     safe_name = re.sub(r"[^A-Za-z0-9._-]+", "-", step_name).strip("-") or "step"
@@ -204,7 +214,7 @@ class StepRunner:
             max_w = max(20, self.console.width - 4)
             for line in self._tail:
                 trimmed = line[:max_w]
-                items.append(Text(f"  {trimmed}", style="dim"))
+                items.append(Text(f"  {trimmed}", style="dim", no_wrap=True, overflow="ellipsis"))
         items.append(self._progress)
         return Group(*items)
 
@@ -270,8 +280,7 @@ class StepRunner:
         for raw_line in proc.stdout:
             collected.append(raw_line)
             self._step_output_chunks.append(raw_line)
-            segment = raw_line.rstrip("\r\n").split("\r")[-1]
-            clean_line = Text.from_ansi(segment).plain
+            clean_line = _sanitize_tail_line(raw_line)
             if self.verbose:
                 if self.use_live and self._live is not None:
                     self._live.console.print(clean_line, markup=False, highlight=False)
@@ -346,6 +355,7 @@ class StepRunner:
             rerun_hint=rerun_hint,
         )
         self.results.append(res)
+        self._tail.clear()
         self._print_step_line(res)
 
         if not self.use_live and self.github_actions:
@@ -361,10 +371,10 @@ class StepRunner:
         if self.use_live:
             self.console.print()
             table = Table(title=f"{self.title} Summary ({total_elapsed:.1f}s)")
-            table.add_column("Target", style="bold")
-            table.add_column("Status")
+            table.add_column("Target", style="bold", no_wrap=True)
+            table.add_column("Status", no_wrap=True)
             table.add_column("Details")
-            table.add_column("Time", justify="right")
+            table.add_column("Time", justify="right", no_wrap=True)
             for r in self.results:
                 if r.status == "PASS":
                     st_cell = "[green]PASS[/green]"
