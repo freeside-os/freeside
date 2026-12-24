@@ -260,9 +260,27 @@ class Workspace:
             elif kind == "group":
                 steps.append(PlanStep(kind="package_group", target=val, reason="requested group build", requires_confirm=not explicit))
             elif kind == "dependents":
-                steps.append(PlanStep(kind="package_group", target=f"--dependents:{val}", reason="requested dependents build", requires_confirm=not explicit))
+                steps.append(
+                    PlanStep(
+                        kind="dependents",
+                        target=val,
+                        reason=f"reverse dependents of '{val}'",
+                        requires_confirm=not explicit,
+                    )
+                )
             elif stale_pkg_names:
-                steps.append(PlanStep(kind="package_group", target="--stale", reason=f"{len(stale_pkg_names)} stale/missing package(s)", requires_confirm=not explicit))
+                stale_sorted = sorted(stale_pkg_names)
+                preview = ", ".join(stale_sorted[:5]) + (
+                    f", +{len(stale_sorted) - 5} more" if len(stale_sorted) > 5 else ""
+                )
+                steps.append(
+                    PlanStep(
+                        kind="packages",
+                        target="stale",
+                        reason=f"{len(stale_sorted)} stale/missing: {preview}",
+                        requires_confirm=not explicit,
+                    )
+                )
             return steps
 
         # "live-iso" or "all"
@@ -334,11 +352,11 @@ class Workspace:
             return f"rig build {step.target}"
         if step.kind == "package":
             return f"rig build --pkg {step.target}"
+        if step.kind == "packages":
+            return "rig build stale"
+        if step.kind == "dependents":
+            return f"rig build --dependents {step.target}"
         if step.kind == "package_group":
-            if step.target == "--stale":
-                return "rig build stale"
-            if step.target.startswith("--dependents:"):
-                return f"rig build --dependents {step.target.split(':', 1)[1]}"
             return f"rig build --pkg-group {step.target}"
         if step.kind == "sandbox":
             return "rig build sandbox"
@@ -349,14 +367,12 @@ class Workspace:
             self.projects.require(step.target).build(verbose=verbose)
         elif step.kind == "package":
             self.packages.build(pkg=step.target, keep_sandbox=keep_sandbox, verbose=verbose)
+        elif step.kind == "packages":
+            self.packages.build(stale=True, keep_sandbox=keep_sandbox, verbose=verbose)
+        elif step.kind == "dependents":
+            self.packages.build(dependents_of=step.target, keep_sandbox=keep_sandbox, verbose=verbose)
         elif step.kind == "package_group":
-            if step.target == "--stale":
-                self.packages.build(stale=True, keep_sandbox=keep_sandbox, verbose=verbose)
-            elif step.target.startswith("--dependents:"):
-                dep = step.target.split(":", 1)[1]
-                self.packages.build(dependents_of=dep, keep_sandbox=keep_sandbox, verbose=verbose)
-            else:
-                self.packages.build(group=step.target, keep_sandbox=keep_sandbox, verbose=verbose)
+            self.packages.build(group=step.target, keep_sandbox=keep_sandbox, verbose=verbose)
         elif step.kind == "sandbox":
             self.sandbox.build(verbose=verbose)
         elif step.kind == "live_iso":
@@ -407,7 +423,8 @@ class Workspace:
                 raise SystemExit(1)
 
         needs_sudo = any(
-            s.kind in ("package", "package_group", "sandbox", "live_iso") for s in steps
+            s.kind in ("package", "packages", "dependents", "package_group", "sandbox", "live_iso")
+            for s in steps
         )
         if needs_sudo and sys.stdin.isatty():
             subprocess.run(["sudo", "-v"], check=True)

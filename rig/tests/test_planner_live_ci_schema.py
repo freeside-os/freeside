@@ -135,6 +135,43 @@ def test_build_plan_live_with_stale_fstools_skips_sandbox_when_system_group(tmp_
     ]
 
 
+def test_build_plan_stale_and_dependents_clean_step_kinds(tmp_path: Path):
+    cfg = _make_cfg(tmp_path)
+    ws = Workspace(cfg)
+    fake_status = {
+        "host_tools": {
+            "straylight": {"state": "UP-TO-DATE", "reasons": []},
+            "fstools": {"state": "UP-TO-DATE", "reasons": []},
+            "installer": {"state": "UP-TO-DATE", "reasons": []},
+        },
+        "packages": {
+            "fresh": ["musl"],
+            "stale": [("freeside-installer", "dep changed")],
+            "missing": ["podman-compose"],
+        },
+        "sandbox": {"state": "UP-TO-DATE", "reasons": []},
+        "live": {"state": "UP-TO-DATE", "reasons": [], "stale_inputs": [], "missing_inputs": []},
+    }
+    with (
+        patch.object(ws, "evaluate_status", return_value=fake_status),
+        patch.object(ws, "_load_package_groups", return_value={}),
+    ):
+        stale_steps = ws.plan("stale", explicit=True)
+        dep_steps = ws.plan(dependents="openssl", explicit=True)
+
+    assert [(s.kind, s.target, s.requires_confirm) for s in stale_steps] == [
+        ("packages", "stale", False),
+    ]
+    assert "freeside-installer" in stale_steps[0].reason
+    assert "podman-compose" in stale_steps[0].reason
+    assert "--stale" not in stale_steps[0].target
+
+    assert [(s.kind, s.target, s.requires_confirm) for s in dep_steps] == [
+        ("dependents", "openssl", False),
+    ]
+    assert "--dependents" not in dep_steps[0].target
+
+
 def test_confirm_and_execute_non_interactive_refuses_heavy(tmp_path: Path):
     cfg = _make_cfg(tmp_path)
     ws = Workspace(cfg)
