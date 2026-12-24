@@ -1,4 +1,4 @@
-"""Targeted utility subcommands (`rig utils pkg`, `rig utils disk`, `rig utils workspace`)."""
+"""Targeted utility subcommands (`rig utils pkg`, `rig utils disk`, `rig utils registry`, `rig utils workspace`)."""
 
 from __future__ import annotations
 
@@ -13,11 +13,12 @@ from rig.mcp.registry import tool_meta
 from rig.projects.git import setup_workspace
 from rig.utils.disk import inspect_disk, update_uki
 from rig.utils.pkg import run_fstools_cmd
+from rig.utils.registry import generate_local_repo, get_dev_pubkey, serve_local_registry
 
 
 @click.group(name="utils")
 def utils_group() -> None:
-    """Domain utilities: package authoring (pkg), disk/USB (disk), and workspace (workspace)."""
+    """Domain utilities: pkg, disk, registry, and workspace."""
 
 
 @utils_group.group(name="pkg")
@@ -196,3 +197,76 @@ def workspace_init_cmd(ctx: click.Context, only: tuple[str, ...], include_bootst
     setup_workspace(cfg, only=only, include_bootstrap=include_bootstrap, verbose=cli.verbose)
     if (cfg.workspace_root / "rig" / "pyproject.toml").is_file():
         subprocess.run(["uv", "sync", "--project", str(cfg.workspace_root / "rig"), "--all-groups"], check=False)
+
+
+@utils_group.group(name="registry")
+def registry_group() -> None:
+    """Local package repository generation, signing key, and HTTP registry server."""
+
+
+@registry_group.command(name="generate")
+@click.option("--branch", default="main", help="Target branch name.")
+@click.option("--output", "output_dir", type=click.Path(path_type=Path), default=None, help="Output repo directory (default: build/repo).")
+@click.option("--no-copy", is_flag=True, help="Generate metadata without copying tarballs into objects/tgz/.")
+@click.option("-v", "--verbose", is_flag=True, help="Stream full generator output.")
+@click.pass_context
+@tool_meta(read_only=False, affected_repos=(), lock_scope="pkg", agent_allowed=True)
+def registry_generate_cmd(
+    ctx: click.Context,
+    branch: str,
+    output_dir: Path | None,
+    no_copy: bool,
+    verbose: bool,
+) -> None:
+    """Generate and sign local repository metadata from built package tarballs."""
+    cli = cli_ctx(ctx)
+    out_dir, pub_path = generate_local_repo(
+        require_workspace(ctx).cfg,
+        branch=branch,
+        output_dir=output_dir,
+        no_copy=no_copy,
+        verbose=verbose or cli.verbose,
+    )
+    click.secho(f"✓ Generated signed repo at {out_dir} (pubkey: {pub_path})", fg="green")
+
+
+@registry_group.command(name="serve")
+@click.option("--listen", default="0.0.0.0:8080", help="Address:port to bind HTTP server on.")
+@click.option("--branch", default="main", help="Target branch name.")
+@click.option("--output", "output_dir", type=click.Path(path_type=Path), default=None, help="Repository storage directory (default: build/repo).")
+@click.option("--admin-token", default="dev", help="Admin bearer token for non-loopback registry writes.")
+@click.option("--no-generate", is_flag=True, help="Skip regenerating repo metadata if branch head already exists.")
+@click.option("--no-copy", is_flag=True, help="Generate metadata without copying tarballs into objects/tgz/.")
+@click.pass_context
+@tool_meta(read_only=False, affected_repos=(), agent_allowed=False)
+def registry_serve_cmd(
+    ctx: click.Context,
+    listen: str,
+    branch: str,
+    output_dir: Path | None,
+    admin_token: str,
+    no_generate: bool,
+    no_copy: bool,
+) -> None:
+    """Generate (if needed) and serve the local signed repository over HTTP."""
+    cli = cli_ctx(ctx)
+    serve_local_registry(
+        require_workspace(ctx).cfg,
+        listen=listen,
+        branch=branch,
+        output_dir=output_dir,
+        admin_token=admin_token,
+        no_generate=no_generate,
+        no_copy=no_copy,
+        verbose=cli.verbose,
+    )
+
+
+@registry_group.command(name="pubkey")
+@click.option("--path-only", is_flag=True, help="Print the .pub file path instead of its contents.")
+@click.pass_context
+@tool_meta(read_only=True, affected_repos=(), agent_allowed=True)
+def registry_pubkey_cmd(ctx: click.Context, path_only: bool) -> None:
+    """Print the dev Ed25519 signing public key (or its path)."""
+    pub_path, pub_val = get_dev_pubkey(require_workspace(ctx).cfg)
+    click.echo(str(pub_path) if path_only else pub_val)

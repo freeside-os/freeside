@@ -355,6 +355,9 @@ def test_mcp_tool_registry_flags(tmp_path: Path):
     assert by_id["clean"]["agent_allowed"] is False
     assert by_id["git tag"]["agent_allowed"] is False
     assert by_id["utils workspace init"]["agent_allowed"] is False
+    assert by_id["utils registry generate"]["agent_allowed"] is True
+    assert by_id["utils registry pubkey"]["read_only"] is True
+    assert by_id["utils registry serve"]["agent_allowed"] is False
     inspect_params = {p["name"] for p in by_id["utils disk inspect"]["parameters"]}
     assert "passphrase" not in inspect_params
 
