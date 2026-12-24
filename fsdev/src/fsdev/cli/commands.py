@@ -4,19 +4,17 @@ from __future__ import annotations
 
 import asyncio
 import json
-import subprocess
 from pathlib import Path
 from typing import Callable
 
 import click
 
 from fsdev.cli.app import cli_ctx, require_workspace
-from fsdev.config import load_config
 from fsdev.core.runner import is_non_interactive
 from fsdev.core.ui import StepRunner
 from fsdev.mcp.registry import tool_meta
 from fsdev.projects.base import Project
-from fsdev.projects.git import git_diff, git_pull, git_status, git_tag, setup_workspace
+from fsdev.projects.git import git_diff, git_pull, git_status, git_tag
 from fsdev.projects.registry import ProjectRegistry, resolve_standalone_ci_target
 
 
@@ -342,25 +340,6 @@ def register_commands(main: click.Group) -> None:
             verbose=verbose,
             fail_fast=fail_fast,
         )
-
-    @main.command(name="setup")
-    @click.option("--only", multiple=True, help="Clone only specified repo(s).")
-    @click.option("--include-bootstrap", is_flag=True, help="Also clone optional bootstrap repository.")
-    @click.pass_context
-    @tool_meta(read_only=False, affected_repos=(), agent_allowed=False)
-    def setup_cmd(ctx: click.Context, only: tuple[str, ...], include_bootstrap: bool) -> None:
-        """Bootstrap the workspace by cloning freeside (if needed) and configured sub-repos."""
-        cli = cli_ctx(ctx)
-        cfg = cli.cfg
-        if cfg is None:
-            dest = Path.cwd() / "freeside"
-            if not dest.exists():
-                click.echo("--> Cloning workspace configuration into ./freeside...")
-                subprocess.run(["git", "clone", "git@github.com:freeside-os/freeside.git", str(dest)], check=True)
-            cfg = load_config(dest)
-        setup_workspace(cfg, only=only, include_bootstrap=include_bootstrap, verbose=cli.verbose)
-        if (cfg.workspace_root / "fsdev" / "pyproject.toml").is_file():
-            subprocess.run(["uv", "sync", "--project", str(cfg.workspace_root / "fsdev"), "--all-groups"], check=False)
 
     @main.command(name="mcp")
     @click.option("--include-all", is_flag=True, help="Expose commands marked agent_allowed=false as well.")

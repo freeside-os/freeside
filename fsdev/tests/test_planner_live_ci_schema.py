@@ -226,6 +226,7 @@ def test_mcp_tool_registry_flags(tmp_path: Path):
     by_id = {c["id"]: c for c in registry["commands"]}
     assert "schema" not in main.commands
     assert "plan" not in main.commands
+    assert "setup" not in main.commands
     assert "sandbox" not in main.commands
     assert "live" not in main.commands
     assert "pkg" not in main.commands
@@ -241,6 +242,7 @@ def test_mcp_tool_registry_flags(tmp_path: Path):
     assert by_id["shell"]["agent_allowed"] is False
     assert by_id["clean"]["agent_allowed"] is False
     assert by_id["git tag"]["agent_allowed"] is False
+    assert by_id["utils workspace init"]["agent_allowed"] is False
     inspect_params = {p["name"] for p in by_id["utils disk inspect"]["parameters"]}
     assert "passphrase" not in inspect_params
 

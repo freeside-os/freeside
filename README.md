@@ -31,18 +31,18 @@ To bootstrap the developer workspace (create directories and clone the sub-repos
 ### Remote Bootstrapping (One-liner)
 You can bootstrap the workspace in any empty directory using `uvx`:
 ```bash
-uvx --from "git+https://github.com/freeside-os/freeside.git#subdirectory=fsdev" fsdev setup
+uvx --from "git+https://github.com/freeside-os/freeside.git#subdirectory=fsdev" fsdev utils workspace init
 ```
 
 ### Local Bootstrapping (Existing Clone)
-If you already cloned this repository, install `fsdev` on your `PATH` (or use `mise`) and run `fsdev setup`:
+If you already cloned this repository, install `fsdev` on your `PATH` (or use `mise`) and run `fsdev utils workspace init`:
 ```bash
 uv tool install --editable ./fsdev
-fsdev setup
+fsdev utils workspace init
 ```
 By default, the stage0/stage1 `bootstrap` repository is omitted. To include the `bootstrap` repository:
 ```bash
-fsdev setup --include-bootstrap
+fsdev utils workspace init --include-bootstrap
 ```
 
 ---

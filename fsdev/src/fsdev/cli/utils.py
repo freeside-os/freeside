@@ -1,18 +1,23 @@
-"""Targeted utility subcommands (`fsdev utils pkg` and `fsdev utils disk`)."""
+"""Targeted utility subcommands (`fsdev utils pkg`, `fsdev utils disk`, `fsdev utils workspace`)."""
 
 from __future__ import annotations
+
+import subprocess
+from pathlib import Path
 
 import click
 
 from fsdev.cli.app import cli_ctx, require_workspace
+from fsdev.config import load_config
 from fsdev.mcp.registry import tool_meta
+from fsdev.projects.git import setup_workspace
 from fsdev.utils.disk import inspect_disk, update_uki
 from fsdev.utils.pkg import run_fstools_cmd
 
 
 @click.group(name="utils")
 def utils_group() -> None:
-    """Domain utilities: package authoring/inspection (pkg) and disk/USB tools (disk)."""
+    """Domain utilities: package authoring (pkg), disk/USB (disk), and workspace (workspace)."""
 
 
 @utils_group.group(name="pkg")
@@ -166,3 +171,28 @@ def disk_update_uki_cmd(ctx: click.Context, disk: str | None) -> None:
         yes=cli.yes,
         non_interactive=cli.non_interactive,
     )
+
+
+@utils_group.group(name="workspace")
+def workspace_group() -> None:
+    """Workspace initialization and bootstrapping."""
+
+
+@workspace_group.command(name="init")
+@click.option("--only", multiple=True, help="Clone only specified repo(s).")
+@click.option("--include-bootstrap", is_flag=True, help="Also clone optional bootstrap repository.")
+@click.pass_context
+@tool_meta(read_only=False, affected_repos=(), agent_allowed=False)
+def workspace_init_cmd(ctx: click.Context, only: tuple[str, ...], include_bootstrap: bool) -> None:
+    """Bootstrap the workspace by cloning freeside (if needed) and configured sub-repos."""
+    cli = cli_ctx(ctx)
+    cfg = cli.cfg
+    if cfg is None:
+        dest = Path.cwd() / "freeside"
+        if not dest.exists():
+            click.echo("--> Cloning workspace configuration into ./freeside...")
+            subprocess.run(["git", "clone", "git@github.com:freeside-os/freeside.git", str(dest)], check=True)
+        cfg = load_config(dest)
+    setup_workspace(cfg, only=only, include_bootstrap=include_bootstrap, verbose=cli.verbose)
+    if (cfg.workspace_root / "fsdev" / "pyproject.toml").is_file():
+        subprocess.run(["uv", "sync", "--project", str(cfg.workspace_root / "fsdev"), "--all-groups"], check=False)
