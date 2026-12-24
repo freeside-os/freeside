@@ -11,7 +11,7 @@ from typing import Any, Awaitable, Callable
 
 from fsdev import __version__
 from fsdev.config import FsdevConfig
-from fsdev.schema import export_schema, resolve_option_flag
+from fsdev.mcp.registry import export_tool_registry, resolve_option_flag
 
 MCP_PROTOCOL_VERSION = "2024-11-05"
 
@@ -39,7 +39,7 @@ def _param_json_schema(p: dict[str, Any]) -> dict[str, Any]:
 
 
 def build_mcp_tools(schema_payload: dict[str, Any], *, include_all: bool = False) -> list[dict[str, Any]]:
-    """Convert `export_schema` output into MCP `tools/list` tool definitions."""
+    """Convert `export_tool_registry` output into MCP `tools/list` tool definitions."""
     tools: list[dict[str, Any]] = []
     for cmd in schema_payload.get("commands", []):
         if not include_all and not cmd.get("agent_allowed", True):
@@ -183,17 +183,16 @@ class FsdevMcpServer:
         cfg: FsdevConfig | None,
         *,
         include_all: bool = False,
-        allowed_roots: tuple[Path, ...] | None = None,
+        allowed_roots: tuple[Path, ...] = (),
         subprocess_runner: SubprocessRunner | None = None,
         fsdev_exe: str | None = None,
     ) -> None:
-        from fsdev.cli import main
+        from fsdev.cli.app import main
 
         self.cfg = cfg
         self.default_workspace = cfg.workspace_root if cfg else Path.cwd().resolve()
-        extra = tuple(r.resolve() for r in (allowed_roots or ()))
-        self.allowed_roots = (self.default_workspace.resolve(), *extra)
-        self.schema_payload = export_schema(main, cfg)
+        self.allowed_roots = (self.default_workspace, *(r.resolve() for r in allowed_roots))
+        self.schema_payload = export_tool_registry(main, cfg)
         self.tools = build_mcp_tools(self.schema_payload, include_all=include_all)
         self.tools_by_name = {t["name"]: t for t in self.tools}
         self.subprocess_runner = subprocess_runner or _default_subprocess_runner
@@ -238,20 +237,14 @@ class FsdevMcpServer:
             rc, text = await self.subprocess_runner(argv, cwd, env)
             await self._send(
                 writer,
-                _jsonrpc_ok(
-                    req_id,
-                    {"content": [{"type": "text", "text": text}], "isError": rc != 0},
-                ),
+                _jsonrpc_ok(req_id, {"content": [{"type": "text", "text": text}], "isError": rc != 0}),
             )
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             await self._send(
                 writer,
-                _jsonrpc_ok(
-                    req_id,
-                    {"content": [{"type": "text", "text": f"Error: {exc}"}], "isError": True},
-                ),
+                _jsonrpc_ok(req_id, {"content": [{"type": "text", "text": f"Error: {exc}"}], "isError": True}),
             )
         finally:
             self._in_flight.pop(req_id, None)
@@ -282,15 +275,22 @@ class FsdevMcpServer:
                     },
                 ),
             )
-        elif method == "ping":
+            return
+
+        if method == "ping":
             await self._send(writer, _jsonrpc_ok(req_id, {}))
-        elif method == "tools/list":
+            return
+
+        if method == "tools/list":
             await self._send(writer, _jsonrpc_ok(req_id, {"tools": self.tools}))
-        elif method == "tools/call":
+            return
+
+        if method == "tools/call":
             task = asyncio.create_task(self._handle_call_tool(req_id, params, writer))
             self._in_flight[req_id] = task
-        else:
-            await self._send(writer, _jsonrpc_error(req_id, -32601, f"Method not found: {method}"))
+            return
+
+        await self._send(writer, _jsonrpc_error(req_id, -32601, f"Method not found: {method}"))
 
     async def serve_streams(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter

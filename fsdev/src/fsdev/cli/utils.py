@@ -1,0 +1,162 @@
+"""Targeted utility subcommands (`fsdev utils pkg` and `fsdev utils disk`)."""
+
+from __future__ import annotations
+
+import click
+
+from fsdev.cli.app import require_workspace
+from fsdev.mcp.registry import tool_meta
+from fsdev.utils.disk import inspect_disk, update_uki
+from fsdev.utils.pkg import run_fstools_cmd
+
+
+@click.group(name="utils")
+def utils_group() -> None:
+    """Domain utilities: package authoring/inspection (pkg) and disk/USB tools (disk)."""
+
+
+@utils_group.group(name="pkg")
+def pkg_group() -> None:
+    """Package authoring, linting, dependency resolution, and diagnostics."""
+
+
+@pkg_group.command(name="verify")
+@click.argument("pkg_name", required=False)
+@click.option("--all", "verify_all", is_flag=True, help="Verify all packages.")
+@click.pass_context
+@tool_meta(read_only=True, affected_repos=("packages", "fstools"), agent_allowed=True)
+def pkg_verify_cmd(ctx: click.Context, pkg_name: str | None, verify_all: bool) -> None:
+    """Verify package manifest and package.justfile compliance."""
+    cfg = require_workspace(ctx).cfg
+    args = ["pkg", "verify", "--all"] if (verify_all or not pkg_name) else ["pkg", "verify", pkg_name]
+    run_fstools_cmd(cfg, args)
+
+
+@pkg_group.command(name="resolve")
+@click.argument("pkg_name", required=False)
+@click.option("--dependents", default=None, help="Resolve reverse dependents.")
+@click.option("--stale", is_flag=True, help="Resolve stale packages.")
+@click.pass_context
+@tool_meta(read_only=True, affected_repos=("packages", "fstools"), agent_allowed=True)
+def pkg_resolve_cmd(ctx: click.Context, pkg_name: str | None, dependents: str | None, stale: bool) -> None:
+    """Resolve topological build order."""
+    cfg = require_workspace(ctx).cfg
+    if stale:
+        args = ["pkg", "resolve", "--stale"]
+    elif dependents:
+        args = ["pkg", "resolve", "--dependents", dependents]
+    elif pkg_name:
+        args = ["pkg", "resolve", "--pkg", pkg_name]
+    else:
+        raise click.ClickException("Specify PKG_NAME, --dependents, or --stale.")
+    run_fstools_cmd(cfg, args)
+
+
+@pkg_group.command(name="info")
+@click.argument("pkg_name")
+@click.pass_context
+@tool_meta(read_only=True, affected_repos=("packages", "fstools"), agent_allowed=True)
+def pkg_info_cmd(ctx: click.Context, pkg_name: str) -> None:
+    """Inspect package metadata, dependencies, and sources."""
+    run_fstools_cmd(require_workspace(ctx).cfg, ["pkg", "info", pkg_name])
+
+
+@pkg_group.command(name="list")
+@click.option("--group", default=None, help="Filter by package group.")
+@click.pass_context
+@tool_meta(read_only=True, affected_repos=("packages", "fstools"), agent_allowed=True)
+def pkg_list_cmd(ctx: click.Context, group: str | None) -> None:
+    """List packages and package groups."""
+    args = ["pkg", "list", "--group", group] if group else ["pkg", "list"]
+    run_fstools_cmd(require_workspace(ctx).cfg, args)
+
+
+@pkg_group.command(name="create")
+@click.argument("pkg_name")
+@click.option("--version", default="1.0.0", help="Initial package version.")
+@click.option("--group", default="extra", help="Package group.")
+@click.option("--description", default="", help="Package description.")
+@click.pass_context
+@tool_meta(read_only=False, affected_repos=("packages",), agent_allowed=True)
+def pkg_create_cmd(ctx: click.Context, pkg_name: str, version: str, group: str, description: str) -> None:
+    """Create a new package skeleton in packages/<pkg_name>."""
+    run_fstools_cmd(
+        require_workspace(ctx).cfg,
+        ["pkg", "create", pkg_name, "--version", version, "--group", group, "--description", description],
+    )
+
+
+@pkg_group.command(name="check-updates")
+@click.option("--group", default=None, help="Check updates for a package group.")
+@click.pass_context
+@tool_meta(read_only=True, affected_repos=("packages", "fstools"), agent_allowed=True)
+def pkg_check_updates_cmd(ctx: click.Context, group: str | None) -> None:
+    """Check upstream versions for packages."""
+    args = ["pkg", "check-updates", "--group", group] if group else ["pkg", "check-updates", "--all"]
+    run_fstools_cmd(require_workspace(ctx).cfg, args)
+
+
+@pkg_group.command(name="audit")
+@click.argument("target", default="--all")
+@click.pass_context
+@tool_meta(read_only=True, affected_repos=("packages", "fstools"), agent_allowed=True)
+def pkg_audit_cmd(ctx: click.Context, target: str) -> None:
+    """Audit a package (or --all) against OSV security feeds."""
+    run_fstools_cmd(require_workspace(ctx).cfg, ["pkg", "audit", target])
+
+
+@pkg_group.command(name="checksum")
+@click.argument("target")
+@click.pass_context
+@tool_meta(read_only=True, affected_repos=("packages", "fstools"), agent_allowed=True)
+def pkg_checksum_cmd(ctx: click.Context, target: str) -> None:
+    """Fetch a source URL or local file and compute its SHA256."""
+    run_fstools_cmd(require_workspace(ctx).cfg, ["pkg", "checksum", target])
+
+
+@pkg_group.command(name="logs")
+@click.argument("pkg_name")
+@click.option("--tail", default=120, type=int, help="Lines to display.")
+@click.pass_context
+@tool_meta(read_only=True, affected_repos=("packages", "fstools"), agent_allowed=True)
+def pkg_logs_cmd(ctx: click.Context, pkg_name: str, tail: int) -> None:
+    """Read the latest build failure log for a package."""
+    run_fstools_cmd(require_workspace(ctx).cfg, ["pkg", "logs", pkg_name, "--tail", str(tail)])
+
+
+@utils_group.group(name="disk")
+def disk_group() -> None:
+    """Inspect or update the configured target disk image / USB drive."""
+
+
+@disk_group.command(name="inspect")
+@click.option("--action", default="summary", help="summary|esp-ls|esp-cat|luks-dump|ls|cat|find")
+@click.option("--path", "req_path", default="/", help="Target path inside ESP or Btrfs subvolume.")
+@click.option("--subvol", default="@rootfs_gen0", help="Btrfs subvolume name.")
+@click.option("--disk", default=None, help="Override disk image or block device path.")
+@click.pass_context
+@tool_meta(read_only=True, affected_repos=(), agent_allowed=True)
+def disk_inspect_cmd(
+    ctx: click.Context,
+    action: str,
+    req_path: str,
+    subvol: str,
+    disk: str | None,
+) -> None:
+    """Inspect disk image / USB drive strictly read-only (set LUKS_PASSPHRASE for Btrfs actions)."""
+    inspect_disk(
+        require_workspace(ctx).cfg,
+        action=action,
+        req_path=req_path,
+        subvol=subvol,
+        disk_override=disk,
+    )
+
+
+@disk_group.command(name="update-uki")
+@click.option("--disk", default=None, help="Override disk file or block device path.")
+@click.pass_context
+@tool_meta(read_only=False, affected_repos=(), lock_scope="live", agent_allowed=True)
+def disk_update_uki_cmd(ctx: click.Context, disk: str | None) -> None:
+    """Update the UKI inside the target disk's EFI system partition."""
+    update_uki(require_workspace(ctx).cfg, disk_override=disk)

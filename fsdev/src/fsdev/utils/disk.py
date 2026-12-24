@@ -1,9 +1,8 @@
-"""Live ISO, QEMU execution, block-device safety guards, UKI update, and disk inspection."""
+"""Target disk / USB drive inspection, UKI updates, and block-device safety guards."""
 
 from __future__ import annotations
 
 import os
-import platform
 import shutil
 import stat
 import subprocess
@@ -94,121 +93,11 @@ def ensure_file_disk(disk_path: Path, size: str) -> None:
         return
     if not disk_path.exists():
         disk_path.parent.mkdir(parents=True, exist_ok=True)
-        click.echo(f"=== [live] Creating virtual disk image ({size}) at {disk_path} ===")
+        click.echo(f"=== [disk] Creating virtual disk image ({size}) at {disk_path} ===")
         subprocess.run(["qemu-img", "create", "-f", "raw", str(disk_path), size], check=True)
 
 
-def build_qemu_argv(
-    cfg: FsdevConfig,
-    *,
-    installed: bool = False,
-    disk_override: str | None = None,
-    memory_override: str | None = None,
-) -> list[str]:
-    q = cfg.live.qemu
-    disk_path = resolve_disk_path(cfg, disk_override)
-    iso_path = cfg.workspace_root / cfg.live.iso
-    memory = memory_override or q.memory
-
-    argv = ["qemu-system-x86_64"]
-    if q.accel == "auto":
-        sys_name = platform.system().lower()
-        if sys_name == "linux":
-            argv.append("-enable-kvm")
-        elif sys_name == "darwin":
-            argv.extend(["-accel", "hvf"])
-    elif q.accel and q.accel != "none":
-        if q.accel == "kvm":
-            argv.append("-enable-kvm")
-        else:
-            argv.extend(["-accel", q.accel])
-
-    argv.extend([
-        "-M", "q35",
-        "-cpu", "host",
-        "-m", memory,
-        "-smp", str(q.cpus),
-        "-bios", q.ovmf,
-        "-device", "ahci,id=sata",
-        "-drive", f"file={disk_path},id=primary_disk,format=raw,if=none",
-        "-device", f"ide-hd,bus=sata.0,drive=primary_disk,bootindex={'1' if installed else '2'}",
-    ])
-
-    if not installed:
-        argv.extend([
-            "-device", "qemu-xhci,id=xhci",
-            "-drive", f"file={iso_path},id=usbkey,format=raw,if=none",
-            "-device", "usb-storage,bus=xhci.0,drive=usbkey,removable=on,bootindex=1",
-        ])
-
-    net = q.network
-    if net.mode == "none":
-        argv.extend(["-nic", "none"])
-    elif net.mode == "bridge":
-        br = f",br={net.bridge}" if net.bridge else ""
-        argv.extend(["-nic", f"bridge{br},model={net.model}"])
-    else:
-        fwd = "".join(f",hostfwd={rule}" for rule in net.hostfwd)
-        argv.extend(["-nic", f"user,model={net.model}{fwd}"])
-
-    if q.display == "nographic":
-        argv.extend(["-nographic", "-serial", "mon:stdio"])
-    else:
-        argv.extend(["-display", q.display])
-
-    argv.extend(q.extra_args)
-    return argv
-
-
-def live_run(
-    cfg: FsdevConfig,
-    *,
-    installed: bool = False,
-    disk_override: str | None = None,
-    memory_override: str | None = None,
-    yes: bool = False,
-    non_interactive: bool = False,
-) -> None:
-    disk_path = resolve_disk_path(cfg, disk_override)
-    is_blk = is_block_device(disk_path)
-    if is_blk:
-        check_block_device_safe(disk_path, yes=yes, non_interactive=non_interactive)
-    else:
-        ensure_file_disk(disk_path, cfg.live.disk_size)
-
-    argv = build_qemu_argv(
-        cfg,
-        installed=installed,
-        disk_override=disk_override,
-        memory_override=memory_override,
-    )
-    if is_blk and not os.access(disk_path, os.R_OK | os.W_OK):
-        argv = ["sudo", *argv]
-
-    mode_label = "Installed System" if installed else "Live ISO"
-    click.echo(f"=== [live] Starting QEMU VM ({mode_label}) ===")
-    proc = subprocess.run(argv, cwd=str(cfg.workspace_root))
-    if proc.returncode != 0:
-        raise SystemExit(proc.returncode)
-
-
-def live_clean(cfg: FsdevConfig, *, disk_override: str | None = None) -> None:
-    iso_path = cfg.workspace_root / cfg.live.iso
-    meta_path = cfg.build_dir / "meta" / "live-info.toml"
-    disk_path = resolve_disk_path(cfg, disk_override)
-
-    if iso_path.exists():
-        iso_path.unlink()
-    if meta_path.exists():
-        meta_path.unlink()
-
-    if is_block_device(disk_path) or str(disk_path).startswith("/dev/"):
-        click.secho(f"Skipping block device {disk_path} during clean.", fg="yellow")
-    elif disk_path.exists():
-        disk_path.unlink()
-
-
-def live_update_uki(
+def update_uki(
     cfg: FsdevConfig,
     *,
     disk_override: str | None = None,
@@ -231,7 +120,7 @@ def live_update_uki(
 
     latest = tarballs[0]
     offset = get_esp_offset(disk_path)
-    click.echo(f"=== [live] Extracting UKI from {latest.name} ===")
+    click.echo(f"=== [disk] Extracting UKI from {latest.name} ===")
     with tempfile.TemporaryDirectory() as tmp:
         subprocess.run(
             ["tar", "-xzf", str(latest), "-C", tmp, "--wildcards", "*/usr/lib/kernel/*.efi"],
@@ -249,7 +138,7 @@ def live_update_uki(
         subprocess.run(["mcopy", "-i", img_spec, str(efi_file), f"::EFI/freeside/{uki_name}"], env=env, check=True)
         subprocess.run(["mdel", "-i", img_spec, "::EFI/BOOT/BOOTX64.EFI"], env=env, stderr=subprocess.DEVNULL)
         subprocess.run(["mcopy", "-i", img_spec, str(efi_file), "::EFI/BOOT/BOOTX64.EFI"], env=env, check=True)
-    click.echo("=== [live] UKI update complete! ===")
+    click.echo("=== [disk] UKI update complete! ===")
 
 
 def _inspect_esp(disk_path: Path, action: str, req_path: str, mtools_env: dict[str, str]) -> None:
@@ -301,7 +190,7 @@ def _run_mounted_inspect_action(action: str, mnt_dir: str, req_path: str) -> Non
         raise ValueError(f"Unknown inspect action: {action!r}")
 
 
-def live_inspect(
+def inspect_disk(
     cfg: FsdevConfig,
     *,
     action: str = "summary",

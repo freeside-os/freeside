@@ -1,4 +1,4 @@
-"""Declarative command metadata and JSON schema export for Wintermute integration."""
+"""Declarative command metadata and MCP tool registry."""
 
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ def tool_meta(
     lock_scope: str | None = None,
     agent_allowed: bool = True,
 ) -> Callable[[Any], Any]:
-    """Attach Wintermute introspection metadata to a Click command."""
+    """Attach Wintermute/MCP introspection metadata to a Click command."""
 
     meta = ToolMeta(
         read_only=read_only,
@@ -89,32 +89,33 @@ def _walk_commands(group: click.Group, prefix: tuple[str, ...] = ()) -> list[dic
     entries: list[dict[str, Any]] = []
     for name in sorted(group.commands.keys()):
         cmd = group.commands[name]
-        if name in ("schema", "mcp"):
+        if name in ("mcp",):
             continue
         path = (*prefix, name)
         if isinstance(cmd, click.Group):
             entries.extend(_walk_commands(cmd, path))
             continue
 
-        meta = getattr(cmd.callback, "_fsdev_meta", None)
-        if not isinstance(meta, ToolMeta):
-            meta = ToolMeta()
+        cb = cmd.callback
+        meta = getattr(cb, "_fsdev_meta", None)
+        meta_dict = meta.to_dict() if isinstance(meta, ToolMeta) else ToolMeta().to_dict()
         cmd_id = " ".join(path)
-        doc = (cmd.help or cmd.short_help or "").strip()
+        doc_source = cmd.help or cmd.short_help or ""
+        desc = doc_source.strip().splitlines()[0] if doc_source.strip() else cmd_id
         entries.append(
             {
                 "id": cmd_id,
                 "tool_name": "fsdev_" + "_".join(p.replace("-", "_") for p in path),
                 "cli_args": list(path),
-                "description": doc.splitlines()[0] if doc else cmd_id,
+                "description": desc,
                 "parameters": _extract_params(cmd),
-                **meta.to_dict(),
+                **meta_dict,
             }
         )
     return entries
 
 
-def export_schema(cli_group: click.Group, cfg: FsdevConfig | None) -> dict[str, Any]:
+def export_tool_registry(cli_group: click.Group, cfg: FsdevConfig | None) -> dict[str, Any]:
     repos_info: dict[str, dict[str, Any]] = {}
     if cfg is not None:
         for name, rc in cfg.repos.items():

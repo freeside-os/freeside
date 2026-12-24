@@ -85,7 +85,7 @@ def test_detect_single_repo(tmp_path: Path):
 
 def test_setup_workspace_respects_only_and_optional(tmp_path: Path):
     from unittest.mock import patch
-    from fsdev.git_ops import setup_workspace
+    from fsdev.projects.git import setup_workspace
 
     (tmp_path / "freeside.toml").write_text(
         """
@@ -107,7 +107,7 @@ optional = true
     def fake_run(cmd, check=False):
         cloned.append(cmd[2])
 
-    with patch("fsdev.git_ops.subprocess.run", side_effect=fake_run):
+    with patch("fsdev.projects.git.subprocess.run", side_effect=fake_run):
         setup_workspace(cfg)
         assert cloned == ["git@github.com:freeside-os/straylight.git"]
 

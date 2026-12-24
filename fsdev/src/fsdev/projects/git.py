@@ -1,4 +1,4 @@
-"""Workspace bootstrap and multi-repo git management driven by freeside.toml."""
+"""Workspace bootstrap and multi-repo git management over ProjectRegistry."""
 
 from __future__ import annotations
 
@@ -8,14 +8,15 @@ from pathlib import Path
 import click
 
 from fsdev.config import FsdevConfig
+from fsdev.projects.registry import ProjectRegistry
 
 
-def _iter_present_repos(cfg: FsdevConfig) -> list[tuple[str, Path]]:
+def _iter_git_repos(cfg: FsdevConfig) -> list[tuple[str, Path]]:
     out: list[tuple[str, Path]] = [("workspace", cfg.workspace_root)]
-    for name, rc in cfg.repos.items():
-        rdir = cfg.repo_dir(name)
-        if (rdir / ".git").exists():
-            out.append((rc.path, rdir))
+    registry = ProjectRegistry(cfg)
+    for proj in registry.all():
+        if (proj.repo_dir / ".git").exists():
+            out.append((proj.repo_cfg.path, proj.repo_dir))
     return out
 
 
@@ -27,29 +28,30 @@ def setup_workspace(
 ) -> None:
     cfg.build_dir.mkdir(parents=True, exist_ok=True)
     selected = set(only)
-    for name, rc in cfg.repos.items():
-        if selected and name not in selected and rc.repo not in selected:
+    registry = ProjectRegistry(cfg)
+    for proj in registry.all():
+        rc = proj.repo_cfg
+        if selected and proj.name not in selected and rc.repo not in selected:
             continue
-        if rc.optional and not include_bootstrap and name not in selected:
+        if rc.optional and not include_bootstrap and proj.name not in selected:
             continue
-        dest = cfg.repo_dir(name)
-        if dest.exists():
+        if proj.repo_dir.exists():
             click.echo(f"--> {rc.path} already exists. Skipping.")
             continue
         url = f"git@github.com:{cfg.workspace.org}/{rc.repo}.git"
         click.echo(f"--> Cloning {url} into {rc.path}...")
-        subprocess.run(["git", "clone", url, str(dest)], check=True)
+        subprocess.run(["git", "clone", url, str(proj.repo_dir)], check=True)
 
 
 def git_status(cfg: FsdevConfig) -> None:
-    for label, rdir in _iter_present_repos(cfg):
+    for label, rdir in _iter_git_repos(cfg):
         click.echo(f"=== Repository: {label} ===")
         subprocess.run(["git", "-C", str(rdir), "status", "-sb"], check=True)
         click.echo("")
 
 
 def git_diff(cfg: FsdevConfig) -> None:
-    for label, rdir in _iter_present_repos(cfg):
+    for label, rdir in _iter_git_repos(cfg):
         click.echo(f"=== Diff for: {label} ===")
         subprocess.run(["git", "-C", str(rdir), "diff", "--stat"], check=True)
         subprocess.run(["git", "-C", str(rdir), "diff"], check=True)
@@ -59,7 +61,7 @@ def git_diff(cfg: FsdevConfig) -> None:
 def git_pull(cfg: FsdevConfig) -> None:
     succeeded: list[str] = []
     failed: list[str] = []
-    for label, rdir in _iter_present_repos(cfg):
+    for label, rdir in _iter_git_repos(cfg):
         click.echo(f"=== Pulling: {label} ===")
         proc = subprocess.run(["git", "-C", str(rdir), "pull", "--ff-only"])
         if proc.returncode == 0:
@@ -75,7 +77,7 @@ def git_pull(cfg: FsdevConfig) -> None:
 
 
 def git_tag(cfg: FsdevConfig, tag_name: str) -> None:
-    repos = _iter_present_repos(cfg)
+    repos = _iter_git_repos(cfg)
     for label, rdir in repos:
         res = subprocess.run(
             ["git", "-C", str(rdir), "status", "--porcelain"],

@@ -11,8 +11,8 @@ from typing import Any
 import pytest
 
 from fsdev.config import load_config
-from fsdev.locks import build_lock
-from fsdev.mcp_server import FsdevMcpServer, build_cli_argv
+from fsdev.core.locks import build_lock
+from fsdev.mcp.server import FsdevMcpServer, build_cli_argv
 
 
 class _MemWriter:
@@ -223,7 +223,7 @@ def test_mcp_multiplexed_concurrency_and_cancellation(tmp_path: Path):
 
 
 def test_mcp_real_subprocess_cancellation(tmp_path: Path):
-    from fsdev.mcp_server import _default_subprocess_runner
+    from fsdev.mcp.server import _default_subprocess_runner
 
     async def _run():
         task = asyncio.create_task(

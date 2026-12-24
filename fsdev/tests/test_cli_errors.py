@@ -6,12 +6,11 @@ from unittest.mock import patch
 import pytest
 from click.testing import CliRunner
 
-from fsdev.cli import cli_entry, main
-from fsdev.config import RepoConfig
+from fsdev.cli.app import cli_entry, main
 
 
 def test_cli_entry_suppresses_traceback_on_runtime_error(capsys):
-    with patch("fsdev.cli.main.main", side_effect=RuntimeError("straylight cargo fmt failed (exit 1)")):
+    with patch("fsdev.cli.app.main.main", side_effect=RuntimeError("straylight cargo fmt failed (exit 1)")):
         with pytest.raises(SystemExit) as exc:
             cli_entry(["lint", "straylight"])
         assert exc.value.code == 1
@@ -36,13 +35,16 @@ kind = "docs"
 
     seen: list[str] = []
 
-    def fake_lint(rc: RepoConfig, _path: Path, cfg=None) -> None:
-        seen.append(rc.name)
-        if rc.name == "straylight":
+    def fake_lint(self, verbose=True) -> None:
+        seen.append(self.name)
+        if self.name == "straylight":
             raise RuntimeError("straylight cargo fmt failed (exit 1)")
 
     runner = CliRunner()
-    with patch("fsdev.cli.run_lint", side_effect=fake_lint):
+    with (
+        patch("fsdev.projects.base.Project.lint", fake_lint),
+        patch("fsdev.projects.profiles.content.DocsProject.lint", fake_lint),
+    ):
         res = runner.invoke(main, ["--workspace", str(tmp_path), "lint", "--all"])
 
     assert res.exit_code == 1
@@ -69,13 +71,13 @@ kind = "docs"
 
     seen: list[str] = []
 
-    def fake_lint(rc: RepoConfig, _path: Path, cfg=None) -> None:
-        seen.append(rc.name)
-        if rc.name == "straylight":
+    def fake_lint(self, verbose=True) -> None:
+        seen.append(self.name)
+        if self.name == "straylight":
             raise RuntimeError("straylight cargo fmt failed (exit 1)")
 
     runner = CliRunner()
-    with patch("fsdev.cli.run_lint", side_effect=fake_lint):
+    with patch("fsdev.projects.base.Project.lint", fake_lint):
         res = runner.invoke(main, ["--workspace", str(tmp_path), "lint", "--all", "--fail-fast"])
 
     assert res.exit_code == 1
@@ -84,23 +86,23 @@ kind = "docs"
 
 def test_builder_run_captures_unless_failed_or_verbose(capsys):
     import sys
-    from fsdev.builder import _run
+    from fsdev.core.runner import run_cmd
 
     # 1. Default (verbose=False) suppresses stdout on success
-    _run([sys.executable, "-c", "print('quiet-ok')"], verbose=False)
+    run_cmd([sys.executable, "-c", "print('quiet-ok')"], verbose=False)
     cap1 = capsys.readouterr()
     assert "quiet-ok" not in cap1.out
     assert "quiet-ok" not in cap1.err
 
     # 2. Default (verbose=False) dumps captured output to stderr on failure
     with pytest.raises(RuntimeError, match="Command failed"):
-        _run([sys.executable, "-c", "print('boom-detail'); raise SystemExit(2)"], verbose=False)
+        run_cmd([sys.executable, "-c", "print('boom-detail'); raise SystemExit(2)"], verbose=False)
     cap2 = capsys.readouterr()
     assert "boom-detail" in cap2.err
 
     # 3. verbose=True does not capture (passes stdout=None to subprocess.run)
-    with patch("fsdev.builder.subprocess.run") as mock_run:
+    with patch("fsdev.core.runner.subprocess.run") as mock_run:
         mock_run.return_value.returncode = 0
-        _run(["echo", "hi"], verbose=True)
+        run_cmd(["echo", "hi"], verbose=True)
         _, kwargs = mock_run.call_args
         assert "stdout" not in kwargs

@@ -2,9 +2,9 @@
 
 from pathlib import Path
 
-from fsdev.builder import compute_sha256, sync_manifest_checksum
 from fsdev.config import load_config
-from fsdev.host_meta import evaluate_host_tools_status, record_host_tool_build
+from fsdev.core.runner import compute_sha256, sync_manifest_checksum
+from fsdev.projects.registry import ProjectRegistry
 
 
 def test_host_tool_staleness_lifecycle(tmp_path: Path):
@@ -22,26 +22,28 @@ binaries = ["straylight"]
     (repo / "src" / "main.rs").write_text("fn main() {}\n", encoding="utf-8")
 
     cfg = load_config(tmp_path)
+    reg = ProjectRegistry(cfg)
+    proj = reg.require("straylight")
 
     # 1. Missing binary -> MISSING
-    st = evaluate_host_tools_status(cfg)
-    assert st["straylight"]["state"] == "MISSING"
+    st = reg.host_tools_status()
+    assert st["straylight"].state == "MISSING"
 
     # 2. Binary exists without metadata -> STALE
     (tmp_path / "build").mkdir()
     (tmp_path / "build" / "straylight").write_text("bin", encoding="utf-8")
-    st = evaluate_host_tools_status(cfg)
-    assert st["straylight"]["state"] == "STALE"
+    st = reg.host_tools_status()
+    assert st["straylight"].state == "STALE"
 
     # 3. Record build -> UP-TO-DATE
-    record_host_tool_build(cfg, "straylight")
-    st = evaluate_host_tools_status(cfg)
-    assert st["straylight"]["state"] == "UP-TO-DATE"
+    proj.record_build()
+    st = reg.host_tools_status()
+    assert st["straylight"].state == "UP-TO-DATE"
 
     # 4. Edit source -> STALE
     (repo / "src" / "main.rs").write_text("fn main() { println!(\"hi\"); }\n", encoding="utf-8")
-    st = evaluate_host_tools_status(cfg)
-    assert st["straylight"]["state"] == "STALE"
+    st = reg.host_tools_status()
+    assert st["straylight"].state == "STALE"
 
 
 def test_sync_manifest_checksum(tmp_path: Path):
@@ -74,7 +76,7 @@ checksum = {{ algorithm = "sha256", value = "{other_hash}" }}
 
 def test_resolve_manifest_version(tmp_path: Path):
     import pytest
-    from fsdev.builder import _resolve_manifest_version
+    from fsdev.projects.profiles.rust import _resolve_manifest_version
 
     manifest = tmp_path / "package.manifest"
     manifest.write_text('[package]\nname = "straylight"\nversion = "2.3.4"\n', encoding="utf-8")
