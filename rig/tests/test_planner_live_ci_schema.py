@@ -257,6 +257,33 @@ def test_build_plan_live_rebuilds_stale_base_before_sandbox_without_duplicating_
     ]
 
 
+def test_build_plan_live_missing_iso_still_rebuilds_stale_sandbox_and_packages(tmp_path: Path):
+    cfg = _make_cfg(tmp_path)
+    ws = Workspace(cfg)
+    fake_status = {
+        "host_tools": {
+            "straylight": {"state": "UP-TO-DATE", "reasons": []},
+            "fstools": {"state": "UP-TO-DATE", "reasons": []},
+            "installer": {"state": "UP-TO-DATE", "reasons": []},
+        },
+        "packages": {"fresh": [], "stale": [("libcap", "changed")], "missing": ["llvm"]},
+        "sandbox": {"state": "STALE", "reasons": ["1 input package(s) missing"]},
+        "live": {"state": "MISSING", "reasons": ["artifact does not exist"], "stale_inputs": [], "missing_inputs": []},
+    }
+    with (
+        patch.object(ws, "evaluate_status", return_value=fake_status),
+        patch.object(ws, "_load_package_groups", return_value={"llvm": "builder", "libcap": "system"}),
+    ):
+        steps = ws.plan("all", explicit=True)
+
+    assert [(s.kind, s.target, s.requires_confirm) for s in steps] == [
+        ("package_group", "builder", True),
+        ("sandbox", "sandbox-root.tgz", True),
+        ("package_group", "system", True),
+        ("live_iso", "build/freeside-live.iso", False),
+    ]
+
+
 def test_confirm_and_execute_non_interactive_refuses_heavy(tmp_path: Path):
     cfg = _make_cfg(tmp_path)
     ws = Workspace(cfg)

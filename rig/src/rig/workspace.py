@@ -361,19 +361,22 @@ class Workspace:
         host_rebuilt = {s.target for s in host_steps}
         synced_pkgs = self._synced_packages_for_host_tools(host_rebuilt)
         stale_pkg_names = stale_pkg_names | synced_pkgs
+        live_groups = list(dict.fromkeys((*self.cfg.live.groups, "live-image")))
+        has_bad_live_pkgs = any(
+            self._bad_packages_in_group(stale_pkg_names, pkg_groups, grp) for grp in live_groups
+        )
         live_inputs_bad = bool(live_status.get("stale_inputs") or live_status.get("missing_inputs"))
-        live_needs_pkg_build = live_inputs_bad or bool(synced_pkgs)
+        live_needs_pkg_build = live_inputs_bad or has_bad_live_pkgs or bool(synced_pkgs)
+
+        planned_groups: list[str] = []
+        sb_step = self._sandbox_step_if_stale(sandbox_status, synced_pkgs, pkg_groups)
+        if sb_step is not None:
+            sb_inputs, sb_added = self._sandbox_input_group_steps(stale_pkg_names, pkg_groups)
+            steps.extend(sb_inputs)
+            planned_groups.extend(sorted(sb_added))
+            steps.append(sb_step)
 
         if live_needs_pkg_build:
-            planned_groups: list[str] = []
-            sb_step = self._sandbox_step_if_stale(sandbox_status, synced_pkgs, pkg_groups)
-            if sb_step is not None:
-                sb_inputs, sb_added = self._sandbox_input_group_steps(stale_pkg_names, pkg_groups)
-                steps.extend(sb_inputs)
-                planned_groups.extend(sorted(sb_added))
-                steps.append(sb_step)
-
-            live_groups = list(dict.fromkeys((*self.cfg.live.groups, "live-image")))
             for grp in live_groups:
                 if grp in planned_groups:
                     continue
@@ -412,7 +415,7 @@ class Workspace:
                     )
                 )
 
-        if live_status["state"] != "UP-TO-DATE" or live_needs_pkg_build:
+        if live_status["state"] != "UP-TO-DATE" or live_needs_pkg_build or sb_step is not None:
             reason = "; ".join(live_status.get("reasons", [])) or "upstream packages rebuilt"
             steps.append(
                 PlanStep(
