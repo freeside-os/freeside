@@ -49,9 +49,12 @@ kind = "docs"
 
     assert res.exit_code == 1
     assert seen == ["straylight", "docs"]
-    assert "=== Lint Summary ===" in res.output
-    assert "Passed (1): docs" in res.output
-    assert "Failed (1): straylight" in res.output
+    assert "=== Lint Summary" in res.output
+    assert "docs" in res.output
+    assert "PASS" in res.output
+    assert "straylight" in res.output
+    assert "FAIL" in res.output
+    assert "=== Failure Digest ===" in res.output
     assert "Traceback" not in res.output
 
 

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Callable
 
 import click
 
@@ -13,6 +15,7 @@ from fsdev.artifacts.sandbox import SandboxArtifact
 from fsdev.config import FsdevConfig
 from fsdev.core.metadata import host_tools_info_path
 from fsdev.core.runner import is_non_interactive
+from fsdev.core.ui import StepRunner
 from fsdev.projects.registry import ProjectRegistry
 
 
@@ -258,6 +261,39 @@ class Workspace:
             )
         return steps
 
+    def _step_rerun_hint(self, step: PlanStep) -> str:
+        if step.kind == "host_tool":
+            return f"fsdev build {step.target}"
+        if step.kind == "package":
+            return f"fsdev build --pkg {step.target}"
+        if step.kind == "package_group":
+            if step.target == "--stale":
+                return "fsdev build stale"
+            if step.target.startswith("--dependents:"):
+                return f"fsdev build --dependents {step.target.split(':', 1)[1]}"
+            return f"fsdev build --pkg-group {step.target}"
+        if step.kind == "sandbox":
+            return "fsdev build sandbox"
+        return "fsdev build live-iso"
+
+    def _run_plan_step(self, step: PlanStep, *, keep_sandbox: bool, verbose: bool) -> None:
+        if step.kind == "host_tool":
+            self.projects.require(step.target).build(verbose=verbose)
+        elif step.kind == "package":
+            self.packages.build(pkg=step.target, keep_sandbox=keep_sandbox, verbose=verbose)
+        elif step.kind == "package_group":
+            if step.target == "--stale":
+                self.packages.build(stale=True, keep_sandbox=keep_sandbox, verbose=verbose)
+            elif step.target.startswith("--dependents:"):
+                dep = step.target.split(":", 1)[1]
+                self.packages.build(dependents_of=dep, keep_sandbox=keep_sandbox, verbose=verbose)
+            else:
+                self.packages.build(group=step.target, keep_sandbox=keep_sandbox, verbose=verbose)
+        elif step.kind == "sandbox":
+            self.sandbox.build(verbose=verbose)
+        elif step.kind == "live_iso":
+            self.live_iso.build(verbose=verbose)
+
     def execute_plan(
         self,
         steps: list[PlanStep],
@@ -267,7 +303,6 @@ class Workspace:
         dry_run: bool = False,
         non_interactive: bool = False,
         keep_sandbox: bool = False,
-        run_tests: bool = True,
         verbose: bool = False,
     ) -> None:
         if not steps:
@@ -306,42 +341,71 @@ class Workspace:
             if not click.confirm("Proceed with heavy rebuild step(s)?", default=False):
                 raise SystemExit(1)
 
-        for step in steps:
-            click.secho(f"==> Executing {step.kind}: {step.target}", fg="cyan", bold=True)
-            if step.kind == "host_tool":
-                self.projects.require(step.target).build(run_tests=run_tests, verbose=verbose)
-            elif step.kind == "package":
-                self.packages.build(pkg=step.target, keep_sandbox=keep_sandbox, verbose=True)
-            elif step.kind == "package_group":
-                if step.target == "--stale":
-                    self.packages.build(stale=True, keep_sandbox=keep_sandbox, verbose=True)
-                elif step.target.startswith("--dependents:"):
-                    dep = step.target.split(":", 1)[1]
-                    self.packages.build(dependents_of=dep, keep_sandbox=keep_sandbox, verbose=True)
-                else:
-                    self.packages.build(group=step.target, keep_sandbox=keep_sandbox, verbose=True)
-            elif step.kind == "sandbox":
-                self.sandbox.build(verbose=True)
-            elif step.kind == "live_iso":
-                self.live_iso.build(verbose=True)
+        needs_sudo = any(
+            s.kind in ("package", "package_group", "sandbox", "live_iso") for s in steps
+        )
+        if needs_sudo and sys.stdin.isatty():
+            subprocess.run(["sudo", "-v"], check=True)
 
-    def clean(self, target: str = "tools", *, disk_override: str | None = None) -> None:
-        if target in ("tools", "all"):
-            for proj in self.projects.present():
-                proj.clean()
-            meta = host_tools_info_path(self.cfg.build_dir)
-            if meta.exists():
-                meta.unlink()
-        if target in ("sandbox", "all"):
-            self.sandbox.clean()
-        if target in ("live", "all"):
-            self.live_iso.clean(disk_override=disk_override)
-        if target in ("packages", "all"):
-            self.packages.clean()
+        with StepRunner(
+            title="Build",
+            total=len(steps),
+            verbose=verbose,
+            log_dir=self.cfg.build_dir / "logs" / "fsdev",
+            op_slug="build",
+            fail_fast=True,
+        ) as runner:
+            for step in steps:
+                res = runner.run_step(
+                    f"{step.kind}: {step.target}",
+                    lambda s=step: self._run_plan_step(
+                        s, keep_sandbox=keep_sandbox, verbose=verbose
+                    ),
+                    rerun_hint=self._step_rerun_hint(step),
+                )
+                if res.status == "FAIL":
+                    break
+        runner.raise_on_failure()
+
+    def clean(
+        self,
+        target: str = "tools",
+        *,
+        disk_override: str | None = None,
+        verbose: bool = False,
+    ) -> None:
         if target not in ("tools", "sandbox", "live", "packages", "all"):
-            proj = self.projects.get(target)
-            if proj is None:
+            if self.projects.get(target) is None:
                 raise ValueError(
                     f"Unknown clean target {target!r}. Expected: tools, sandbox, live, packages, all, or a project name."
                 )
-            proj.clean()
+
+        ops: list[tuple[str, Callable[[], None]]] = []
+        if target in ("tools", "all"):
+            for proj in self.projects.present():
+                ops.append((proj.name, proj.clean))
+        if target in ("sandbox", "all"):
+            ops.append(("sandbox", self.sandbox.clean))
+        if target in ("live", "all"):
+            ops.append(("live", lambda: self.live_iso.clean(disk_override=disk_override)))
+        if target in ("packages", "all"):
+            ops.append(("packages", self.packages.clean))
+        if target not in ("tools", "sandbox", "live", "packages", "all"):
+            proj = self.projects.require(target)
+            ops.append((proj.name, proj.clean))
+
+        with StepRunner(
+            title="Clean",
+            total=len(ops),
+            verbose=verbose,
+            log_dir=self.cfg.build_dir / "logs" / "fsdev",
+            op_slug="clean",
+        ) as runner:
+            for name, fn in ops:
+                runner.run_step(name, fn)
+        runner.raise_on_failure()
+
+        if target in ("tools", "all"):
+            meta = host_tools_info_path(self.cfg.build_dir)
+            if meta.exists():
+                meta.unlink()

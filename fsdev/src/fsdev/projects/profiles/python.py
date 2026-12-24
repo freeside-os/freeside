@@ -50,7 +50,7 @@ class PythonPexProject(PythonProject):
         _, entry = read_pyproject_pex_meta(self.repo_dir)
         return [self.cfg.build_dir / entry]
 
-    def build(self, *, run_tests: bool = True, verbose: bool = False) -> None:
+    def build(self, *, verbose: bool = False) -> None:
         assert self.cfg is not None
         ensure_dir_writable(self.cfg.build_dir)
         with build_progress(self.name, verbose=verbose):

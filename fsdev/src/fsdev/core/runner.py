@@ -15,6 +15,8 @@ from typing import Iterator
 import click
 from rich.console import Console
 
+from fsdev.core.ui import get_active_runner
+
 
 def is_non_interactive(flag: bool = False) -> bool:
     """Return True when stdin is non-interactive or non-interactive mode was requested."""
@@ -35,6 +37,17 @@ def run_cmd(
     strip_virtual_env: bool = False,
 ) -> None:
     """Execute a subprocess, capturing output unless `verbose=True` or it fails."""
+    active = get_active_runner()
+    if active is not None:
+        active.run_subprocess(
+            cmd,
+            cwd=cwd,
+            env=env,
+            label=label,
+            strip_virtual_env=strip_virtual_env,
+        )
+        return
+
     eff_env = (env.copy() if env is not None else os.environ.copy()) if strip_virtual_env else env
     if strip_virtual_env and eff_env is not None:
         eff_env.pop("VIRTUAL_ENV", None)
@@ -67,6 +80,9 @@ def run_cmd(
 @contextmanager
 def build_progress(name: str, *, verbose: bool = False) -> Iterator[None]:
     """Display a spinner (when TTY & quiet) and a timed completion line."""
+    if get_active_runner() is not None:
+        yield
+        return
     t0 = time.monotonic()
     if not verbose and sys.stdout.isatty():
         with Console().status(f"Building {name}..."):

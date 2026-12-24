@@ -104,10 +104,11 @@ optional = true
     cfg = load_config(tmp_path)
     cloned: list[str] = []
 
-    def fake_run(cmd, check=False):
+    def fake_run(cmd, **kwargs):
         cloned.append(cmd[2])
+        return ""
 
-    with patch("fsdev.projects.git.subprocess.run", side_effect=fake_run):
+    with patch("fsdev.core.ui.StepRunner.run_subprocess", side_effect=fake_run):
         setup_workspace(cfg)
         assert cloned == ["git@github.com:freeside-os/straylight.git"]
 

@@ -86,13 +86,11 @@ class RustProject(Project):
     def test_commands(self) -> list[tuple[str, list[str]]]:
         return [("cargo test", ["cargo", "test"])]
 
-    def build(self, *, run_tests: bool = True, verbose: bool = False) -> None:
+    def build(self, *, verbose: bool = False) -> None:
         assert self.cfg is not None
         ensure_dir_writable(self.cfg.build_dir)
         with build_progress(self.name, verbose=verbose):
             with build_lock(self.cfg.build_dir, "host"):
-                if run_tests:
-                    run_cmd(["cargo", "test"], cwd=self.repo_dir, verbose=verbose)
                 run_cmd(["cargo", "build", "--release", "--bins"], cwd=self.repo_dir, verbose=verbose)
 
                 for binary in self.repo_cfg.binaries:

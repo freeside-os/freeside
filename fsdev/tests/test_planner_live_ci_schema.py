@@ -175,6 +175,7 @@ def test_mcp_tool_registry_flags(tmp_path: Path):
     assert json.loads(json.dumps(registry))["version"] == 1
     by_id = {c["id"]: c for c in registry["commands"]}
     assert "schema" not in main.commands
+    assert "plan" not in main.commands
     assert "sandbox" not in main.commands
     assert "live" not in main.commands
     assert "pkg" not in main.commands
@@ -183,6 +184,9 @@ def test_mcp_tool_registry_flags(tmp_path: Path):
     assert by_id["status"]["read_only"] is True
     assert by_id["utils pkg verify"]["read_only"] is True
     assert by_id["build"]["lock_scope"] == "pkg"
+    build_params = {p["name"] for p in by_id["build"]["parameters"]}
+    assert "no_tests" not in build_params
+    assert "dry_run" in build_params
     assert by_id["run"]["agent_allowed"] is False
     assert by_id["shell"]["agent_allowed"] is False
     assert by_id["clean"]["agent_allowed"] is False
@@ -233,5 +237,28 @@ def test_dry_run_heavy_build_allowed_in_non_interactive(tmp_path: Path):
         patch("fsdev.workspace.Workspace._load_package_groups", return_value={}),
     ):
         res = runner.invoke(main, ["--workspace", str(cfg.workspace_root), "--non-interactive", "--dry-run", "build", "sandbox"])
+        res_sub = runner.invoke(main, ["--workspace", str(cfg.workspace_root), "--non-interactive", "build", "sandbox", "--dry-run"])
     assert res.exit_code == 0
     assert "Plan (" in res.output
+    assert res_sub.exit_code == 0
+    assert "Plan (" in res_sub.output
+
+
+def test_rust_build_does_not_run_cargo_test(tmp_path: Path):
+    cfg = _make_cfg(tmp_path)
+    repo_dir = tmp_path / "straylight"
+    (repo_dir / "src").mkdir(parents=True)
+    (repo_dir / "Cargo.toml").write_text("[package]\nname = \"straylight\"\nversion = \"0.1.0\"\n", encoding="utf-8")
+    (repo_dir / "target" / "release").mkdir(parents=True)
+    (repo_dir / "target" / "release" / "straylight").write_text("bin", encoding="utf-8")
+
+    proj = RustProject(cfg, cfg.repos["straylight"], repo_dir)
+    calls: list[list[str]] = []
+
+    def fake_run_cmd(cmd, **kwargs):
+        calls.append(cmd)
+
+    with patch("fsdev.projects.profiles.rust.run_cmd", side_effect=fake_run_cmd):
+        proj.build()
+
+    assert calls == [["cargo", "build", "--release", "--bins"]]

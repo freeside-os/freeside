@@ -8,6 +8,8 @@ from pathlib import Path
 import click
 
 from fsdev.config import FsdevConfig
+from fsdev.core.ui import StepRunner, StepSkipped
+from fsdev.projects.base import Project
 from fsdev.projects.registry import ProjectRegistry
 
 
@@ -25,22 +27,40 @@ def setup_workspace(
     *,
     only: tuple[str, ...] = (),
     include_bootstrap: bool = False,
+    verbose: bool = False,
 ) -> None:
     cfg.build_dir.mkdir(parents=True, exist_ok=True)
     selected = set(only)
     registry = ProjectRegistry(cfg)
+    targets: list[Project] = []
     for proj in registry.all():
         rc = proj.repo_cfg
         if selected and proj.name not in selected and rc.repo not in selected:
             continue
         if rc.optional and not include_bootstrap and proj.name not in selected:
             continue
-        if proj.repo_dir.exists():
-            click.echo(f"--> {rc.path} already exists. Skipping.")
-            continue
-        url = f"git@github.com:{cfg.workspace.org}/{rc.repo}.git"
-        click.echo(f"--> Cloning {url} into {rc.path}...")
-        subprocess.run(["git", "clone", url, str(proj.repo_dir)], check=True)
+        targets.append(proj)
+
+    with StepRunner(
+        title="Setup",
+        total=len(targets),
+        verbose=verbose,
+        log_dir=cfg.build_dir / "logs" / "fsdev",
+        op_slug="setup",
+    ) as runner:
+        for proj in targets:
+            def _clone(p: Project = proj) -> str:
+                if p.repo_dir.exists():
+                    raise StepSkipped("already exists")
+                url = f"git@github.com:{cfg.workspace.org}/{p.repo_cfg.repo}.git"
+                runner.run_subprocess(
+                    ["git", "clone", url, str(p.repo_dir)],
+                    label=f"clone {p.repo_cfg.path}",
+                )
+                return "cloned"
+
+            runner.run_step(proj.repo_cfg.path, _clone)
+    runner.raise_on_failure()
 
 
 def git_status(cfg: FsdevConfig) -> None:
@@ -58,22 +78,25 @@ def git_diff(cfg: FsdevConfig) -> None:
         click.echo("")
 
 
-def git_pull(cfg: FsdevConfig) -> None:
-    succeeded: list[str] = []
-    failed: list[str] = []
-    for label, rdir in _iter_git_repos(cfg):
-        click.echo(f"=== Pulling: {label} ===")
-        proc = subprocess.run(["git", "-C", str(rdir), "pull", "--ff-only"])
-        if proc.returncode == 0:
-            succeeded.append(label)
-        else:
-            failed.append(label)
-        click.echo("")
-    click.echo("=== Pull Summary ===")
-    click.echo(f"✓ Succeeded ({len(succeeded)}): {' '.join(succeeded)}")
-    if failed:
-        click.secho(f"✗ Failed ({len(failed)}): {' '.join(failed)}", fg="red", err=True)
-        raise SystemExit(1)
+def git_pull(cfg: FsdevConfig, *, verbose: bool = False) -> None:
+    repos = _iter_git_repos(cfg)
+    with StepRunner(
+        title="Git Pull",
+        total=len(repos),
+        verbose=verbose,
+        log_dir=cfg.build_dir / "logs" / "fsdev",
+        op_slug="git-pull",
+    ) as runner:
+        for label, rdir in repos:
+            def _pull(d: Path = rdir, lbl: str = label) -> str:
+                out = runner.run_subprocess(
+                    ["git", "-C", str(d), "pull", "--ff-only"],
+                    label=f"pull {lbl}",
+                )
+                return "already up to date" if "Already up to date." in out else "updated"
+
+            runner.run_step(label, _pull, rerun_hint="fsdev git pull")
+    runner.raise_on_failure()
 
 
 def git_tag(cfg: FsdevConfig, tag_name: str) -> None:

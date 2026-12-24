@@ -15,6 +15,7 @@ from fsdev.core.metadata import (
     record_host_build,
 )
 from fsdev.core.runner import run_cmd
+from fsdev.core.ui import StepSkipped, get_active_runner
 
 
 class Project:
@@ -80,7 +81,7 @@ class Project:
                 self.expected_artifacts(),
             )
 
-    def build(self, *, run_tests: bool = True, verbose: bool = False) -> None:
+    def build(self, *, verbose: bool = False) -> None:
         raise ValueError(
             f"Project {self.name!r} (kind={self.kind!r}) is not a buildable host tool."
         )
@@ -94,8 +95,19 @@ class Project:
     def test_commands(self) -> list[tuple[str, list[str]]]:
         return []
 
+    def has_lint(self) -> bool:
+        return bool(self.lint_commands())
+
+    def has_tests(self) -> bool:
+        return bool(self.test_commands())
+
     def lint(self, *, verbose: bool = True) -> None:
-        for label, cmd in self.lint_commands():
+        cmds = self.lint_commands()
+        if not cmds:
+            if get_active_runner() is not None:
+                raise StepSkipped("no linter configured")
+            return
+        for label, cmd in cmds:
             run_cmd(
                 cmd,
                 cwd=self.repo_dir,
@@ -107,6 +119,8 @@ class Project:
     def test(self, *, verbose: bool = True) -> None:
         cmds = self.test_commands()
         if not cmds:
+            if get_active_runner() is not None:
+                raise StepSkipped("no test suite")
             click.echo(f"=== [ci] No test suite defined for {self.name} (kind={self.kind}) ===")
             return
         for label, cmd in cmds:
@@ -119,5 +133,11 @@ class Project:
             )
 
     def ci(self, *, verbose: bool = True) -> None:
-        self.lint(verbose=verbose)
-        self.test(verbose=verbose)
+        if not self.has_lint() and not self.has_tests():
+            if get_active_runner() is not None:
+                raise StepSkipped("no CI checks")
+            return
+        if self.has_lint():
+            self.lint(verbose=verbose)
+        if self.has_tests():
+            self.test(verbose=verbose)
