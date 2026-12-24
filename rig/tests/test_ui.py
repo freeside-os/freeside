@@ -100,24 +100,40 @@ def test_step_runner_github_actions_groups(capsys):
     assert "::endgroup::" in out
 
 
-def test_step_runner_tty_mode_renders_summary_table():
-    console = Console(force_terminal=True, record=True, width=100)
+def test_step_runner_tty_quiet_vs_verbose_summary():
+    quiet_console = Console(force_terminal=True, record=True, width=100)
     with StepRunner(
         title="Lint",
         total=2,
-        console=console,
+        verbose=False,
+        console=quiet_console,
         is_tty=True,
         github_actions=False,
     ) as runner:
         runner.run_step("rig", lambda: run_cmd([sys.executable, "-c", "print('All checks passed!')"]) or None)
         runner.run_step("bootstrap", lambda: (_ for _ in ()).throw(StepSkipped("no linter configured")))
 
-    text = console.export_text()
-    assert "Lint Summary" in text
-    assert "rig" in text
-    assert "all checks passed" in text
-    assert "bootstrap" in text
-    assert "SKIP" in text
+    quiet_text = quiet_console.export_text()
+    assert "Lint: 1 passed, 1 skipped" in quiet_text
+    assert "all checks passed" in quiet_text
+    assert quiet_text.count("bootstrap") == 1
+    assert "┏" not in quiet_text
+
+    verbose_console = Console(force_terminal=True, record=True, width=100)
+    with StepRunner(
+        title="Lint",
+        total=2,
+        verbose=True,
+        console=verbose_console,
+        is_tty=True,
+        github_actions=False,
+    ) as runner:
+        runner.run_step("rig", lambda: run_cmd([sys.executable, "-c", "print('All checks passed!')"]) or None)
+        runner.run_step("bootstrap", lambda: (_ for _ in ()).throw(StepSkipped("no linter configured")))
+
+    verbose_text = verbose_console.export_text()
+    assert "Lint Summary" in verbose_text
+    assert "SKIP" in verbose_text
 
 
 def test_sanitize_tail_line_and_tail_cleared_after_step():

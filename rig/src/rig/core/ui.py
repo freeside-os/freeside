@@ -368,7 +368,24 @@ class StepRunner:
             return
         total_elapsed = time.monotonic() - self._t0
 
-        if self.use_live:
+        passed = sum(1 for r in self.results if r.status == "PASS")
+        failed = sum(1 for r in self.results if r.status == "FAIL")
+        skipped = sum(1 for r in self.results if r.status == "SKIP")
+        count_parts: list[str] = []
+        if passed:
+            count_parts.append(f"{passed} passed")
+        if failed:
+            count_parts.append(f"{failed} failed")
+        if skipped:
+            count_parts.append(f"{skipped} skipped")
+        counts_str = ", ".join(count_parts) or "0 steps"
+
+        if self.use_live and not self.verbose:
+            color = "red" if failed else "green"
+            self.console.print(
+                f"[bold {color}]{self.title}:[/bold {color}] {counts_str} [dim]({total_elapsed:.1f}s)[/dim]"
+            )
+        elif self.use_live and self.verbose:
             self.console.print()
             table = Table(title=f"{self.title} Summary ({total_elapsed:.1f}s)")
             table.add_column("Target", style="bold", no_wrap=True)
@@ -386,10 +403,7 @@ class StepRunner:
             self.console.print(table)
         else:
             self._emit_plain("")
-            self._emit_plain(f"=== {self.title} Summary ({total_elapsed:.1f}s) ===")
-            for r in self.results:
-                det = r.detail or "-"
-                self._emit_plain(f"  {r.name:<20} {r.status:<6} {det} ({r.duration_s:.1f}s)")
+            self._emit_plain(f"=== {self.title} Summary ({total_elapsed:.1f}s): {counts_str} ===")
 
         failures = [r for r in self.results if r.status == "FAIL"]
         if not failures:
