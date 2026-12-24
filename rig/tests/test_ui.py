@@ -13,6 +13,7 @@ from rig.core.ui import (
     StepRunner,
     StepSkipped,
     _sanitize_tail_line,
+    _write_failure_log,
     extract_metric,
     render_build_plan,
     render_clean_plan,
@@ -220,3 +221,22 @@ def test_render_status_git_and_plan_tty_and_plain(capsys):
     assert "\x1b[" not in plain
     assert "straylight" in plain
     assert "=== Diff for: rig ===" in plain
+
+
+def test_write_failure_log_falls_back_on_permission_error(tmp_path: Path, monkeypatch):
+    import tempfile
+
+    locked_dir = tmp_path / "locked"
+    orig_mkdir = Path.mkdir
+
+    def fake_mkdir(self, *args, **kwargs):
+        if self == locked_dir:
+            raise PermissionError("owned by root")
+        return orig_mkdir(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "mkdir", fake_mkdir)
+    fallback_path = _write_failure_log(locked_dir, "build", "packages: foo", "err output")
+    assert fallback_path is not None
+    assert fallback_path.parent == Path(tempfile.gettempdir()) / "rig-logs"
+    assert fallback_path.read_text(encoding="utf-8") == "err output"
+    fallback_path.unlink(missing_ok=True)

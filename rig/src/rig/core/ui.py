@@ -6,6 +6,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from collections import deque
 from contextvars import ContextVar
@@ -133,12 +134,18 @@ def _sanitize_tail_line(raw: str) -> str:
     return _CTRL_CHARS_RE.sub(" ", plain).rstrip()
 
 
-def _write_failure_log(log_dir: Path, op_slug: str, step_name: str, output: str) -> Path:
-    log_dir.mkdir(parents=True, exist_ok=True)
+def _write_failure_log(log_dir: Path, op_slug: str, step_name: str, output: str) -> Path | None:
     safe_name = re.sub(r"[^A-Za-z0-9._-]+", "-", step_name).strip("-") or "step"
-    path = log_dir / f"{op_slug}-{safe_name}.log"
-    path.write_text(output, encoding="utf-8", errors="replace")
-    return path
+    filename = f"{op_slug}-{safe_name}.log"
+    for candidate_dir in (log_dir, Path(tempfile.gettempdir()) / "rig-logs"):
+        try:
+            candidate_dir.mkdir(parents=True, exist_ok=True)
+            path = candidate_dir / filename
+            path.write_text(output, encoding="utf-8", errors="replace")
+            return path
+        except OSError:
+            continue
+    return None
 
 
 class StepRunner:

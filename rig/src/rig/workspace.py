@@ -270,14 +270,14 @@ class Workspace:
                 )
             elif stale_pkg_names:
                 stale_sorted = sorted(stale_pkg_names)
-                preview = ", ".join(stale_sorted[:5]) + (
-                    f", +{len(stale_sorted) - 5} more" if len(stale_sorted) > 5 else ""
-                )
+                target_label = ", ".join(stale_sorted[:3])
+                if len(stale_sorted) > 3:
+                    target_label += f" (+{len(stale_sorted) - 3} more)"
                 steps.append(
                     PlanStep(
                         kind="packages",
-                        target="stale",
-                        reason=f"{len(stale_sorted)} stale/missing: {preview}",
+                        target=target_label,
+                        reason=f"{len(stale_sorted)} stale/missing package(s)",
                         requires_confirm=not explicit,
                     )
                 )

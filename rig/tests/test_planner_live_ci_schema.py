@@ -160,11 +160,18 @@ def test_build_plan_stale_and_dependents_clean_step_kinds(tmp_path: Path):
         dep_steps = ws.plan(dependents="openssl", explicit=True)
 
     assert [(s.kind, s.target, s.requires_confirm) for s in stale_steps] == [
-        ("packages", "stale", False),
+        ("packages", "freeside-installer, podman-compose", False),
     ]
-    assert "freeside-installer" in stale_steps[0].reason
-    assert "podman-compose" in stale_steps[0].reason
-    assert "--stale" not in stale_steps[0].target
+    assert "2 stale/missing" in stale_steps[0].reason
+    assert "stale" not in stale_steps[0].target
+
+    fake_status["packages"]["missing"] = ["a", "b", "c", "d"]
+    with (
+        patch.object(ws, "evaluate_status", return_value=fake_status),
+        patch.object(ws, "_load_package_groups", return_value={}),
+    ):
+        many_steps = ws.plan("stale", explicit=True)
+    assert many_steps[0].target == "a, b, c (+2 more)"
 
     assert [(s.kind, s.target, s.requires_confirm) for s in dep_steps] == [
         ("dependents", "openssl", False),
