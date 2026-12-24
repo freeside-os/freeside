@@ -9,7 +9,18 @@ import pytest
 from rich.console import Console
 
 from rig.core.runner import run_cmd
-from rig.core.ui import StepRunner, StepSkipped, _sanitize_tail_line, extract_metric
+from rig.core.ui import (
+    StepRunner,
+    StepSkipped,
+    _sanitize_tail_line,
+    extract_metric,
+    render_build_plan,
+    render_clean_plan,
+    render_git_diff,
+    render_git_status,
+    render_workspace_status,
+)
+from rig.workspace import PlanStep
 
 
 def test_extract_metric_pytest_cargo_ruff_fmt():
@@ -152,3 +163,60 @@ def test_sanitize_tail_line_and_tail_cleared_after_step():
             lambda: run_cmd([sys.executable, "-c", "print('line1\\t\\x1b[33mwarn\\x1b[0m')"]) or None,
         )
         assert list(runner._tail) == []
+
+
+def test_render_status_git_and_plan_tty_and_plain(capsys):
+    status_payload = {
+        "host_tools": {
+            "straylight": {"state": "STALE", "reasons": ["source files modified"]},
+            "fstools": {"state": "UP-TO-DATE", "reasons": []},
+        },
+        "packages": {"fresh": ["musl"], "stale": [("zlib", "recipe changed")], "missing": ["curl"]},
+        "sandbox": {"state": "UP-TO-DATE", "reasons": []},
+        "live": {"state": "MISSING", "reasons": ["iso missing"]},
+    }
+
+    tty_con = Console(force_terminal=True, record=True, width=100)
+    render_workspace_status(status_payload, is_tty=True, console=tty_con)
+    render_git_status(
+        [
+            {"label": "workspace", "branch": "main ↑2", "clean": True, "files": []},
+            {"label": "rig", "branch": "main", "clean": False, "files": [" M a.py"]},
+        ],
+        is_tty=True,
+        console=tty_con,
+    )
+    render_git_diff([], total_repos=2, is_tty=True, console=tty_con)
+    render_build_plan(
+        [PlanStep(kind="host_tool", target="straylight", reason="stale", requires_confirm=False)],
+        is_tty=True,
+        console=tty_con,
+    )
+    render_clean_plan(
+        "tools",
+        [("straylight/target", "10.0 GB")],
+        "10.0 GB",
+        preserved_disk="build/disk.img",
+        is_tty=True,
+        console=tty_con,
+    )
+    tty_text = tty_con.export_text()
+    assert "✓ UP-TO-DATE" in tty_text
+    assert "✗ STALE" in tty_text
+    assert "✓ clean" in tty_text
+    assert "1 change(s)" in tty_text
+    assert "Working tree clean across all 2 repositories." in tty_text
+    assert "Plan (1 step(s))" in tty_text
+    assert "Clean plan for 'tools'" in tty_text
+
+    # Non-TTY plain output must contain zero ANSI escape codes
+    render_workspace_status(status_payload, is_tty=False)
+    render_git_status(
+        [{"label": "workspace", "branch": "main", "clean": True, "files": []}],
+        is_tty=False,
+    )
+    render_git_diff([("rig", " 1 file changed", "+new")], total_repos=1, is_tty=False)
+    plain = capsys.readouterr().out
+    assert "\x1b[" not in plain
+    assert "straylight" in plain
+    assert "=== Diff for: rig ===" in plain

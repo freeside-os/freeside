@@ -17,7 +17,7 @@ from rig.artifacts.sandbox import SandboxArtifact
 from rig.config import RigConfig
 from rig.core.metadata import host_tools_info_path
 from rig.core.runner import is_non_interactive
-from rig.core.ui import StepRunner
+from rig.core.ui import StepRunner, render_build_plan, render_clean_plan
 from rig.projects.registry import ProjectRegistry
 from rig.utils.disk import is_block_device, resolve_disk_path
 
@@ -377,10 +377,7 @@ class Workspace:
             click.secho("All targets are UP-TO-DATE.", fg="green")
             return
 
-        click.echo(f"Plan ({len(steps)} step(s)):")
-        for idx, step in enumerate(steps, 1):
-            tag = "[auto]" if not step.requires_confirm else "[confirm]"
-            click.echo(f"  {idx}. {tag} {step.kind}: {step.target} ({step.reason})")
+        render_build_plan(steps)
 
         if dry_run:
             return
@@ -502,14 +499,12 @@ class Workspace:
 
         sized = [(p, _path_size_bytes(p)) for p in paths_to_remove]
         total_bytes = sum(sz for _, sz in sized)
-        click.echo(f"Clean plan for '{target}' ({len(sized)} item(s), {_format_bytes(total_bytes)}):")
-        for p, sz in sized:
-            click.echo(f"  - {self._rel_display(p)} ({_format_bytes(sz)})")
-        if preserved_disk is not None:
-            click.secho(
-                f"Note: preserving VM disk {self._rel_display(preserved_disk)} (pass --include-disk to remove it).",
-                fg="yellow",
-            )
+        render_clean_plan(
+            target,
+            [(self._rel_display(p), _format_bytes(sz)) for p, sz in sized],
+            _format_bytes(total_bytes),
+            preserved_disk=self._rel_display(preserved_disk) if preserved_disk is not None else None,
+        )
 
         if dry_run:
             return

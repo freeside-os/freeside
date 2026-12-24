@@ -11,9 +11,10 @@ from collections import deque
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Literal
+from typing import Any, Callable, Literal
 
 import click
+from rich import box
 from rich.console import Console, Group, RenderableType
 from rich.live import Live
 from rich.progress import (
@@ -24,6 +25,7 @@ from rich.progress import (
     TextColumn,
     TimeElapsedColumn,
 )
+from rich.rule import Rule
 from rich.table import Table
 from rich.text import Text
 
@@ -449,3 +451,221 @@ class StepRunner:
     def raise_on_failure(self) -> None:
         if any(r.status == "FAIL" for r in self.results):
             raise SystemExit(1)
+
+
+def _ui_console(is_tty: bool | None, console: Console | None) -> tuple[bool, Console]:
+    tty = sys.stdout.isatty() if is_tty is None else is_tty
+    return tty, console or Console(no_color=not tty, highlight=False)
+
+
+def _state_badge_rich(state: str) -> str:
+    if state == "UP-TO-DATE":
+        return "[green]✓ UP-TO-DATE[/green]"
+    if state == "MISSING":
+        return "[yellow]○ MISSING[/yellow]"
+    return f"[red]✗ {state}[/red]"
+
+
+def render_workspace_status(
+    status: dict[str, Any],
+    *,
+    group: str | None = None,
+    verbose: bool = False,
+    is_tty: bool | None = None,
+    console: Console | None = None,
+) -> None:
+    """Render workspace freshness status consistently on TTY (Rich) and non-TTY."""
+    tty, con = _ui_console(is_tty, console)
+    pkg = status["packages"]
+    fresh_n = len(pkg["fresh"])
+    stale_list = pkg["stale"]
+    missing_list = pkg["missing"]
+    pkg_label = f"Packages ({group})" if group else "Packages"
+
+    if not stale_list and not missing_list:
+        pkg_state = "UP-TO-DATE"
+        pkg_detail = f"{fresh_n} built"
+    else:
+        pkg_state = "MISSING" if not stale_list else "STALE"
+        pkg_detail = f"{fresh_n} fresh, {len(stale_list)} stale, {len(missing_list)} missing"
+
+    if not tty:
+        for name, st in status["host_tools"].items():
+            reasons = "; ".join(st.get("reasons", []))
+            det = f" ({reasons})" if reasons else ""
+            click.echo(f"{name:<14} {st['state']}{det}")
+        click.echo(f"{pkg_label:<14} {pkg_state} ({pkg_detail})")
+        for p_name, reason in stale_list[: (len(stale_list) if verbose else 10)]:
+            click.echo(f"  - stale: {p_name} ({reason})")
+        if missing_list:
+            m_lim = len(missing_list) if verbose else 10
+            click.echo(f"  - missing: {', '.join(missing_list[:m_lim])}")
+        for label, key in (("Sandbox", "sandbox"), ("Live ISO", "live")):
+            st = status[key]
+            reasons = "; ".join(st.get("reasons", []))
+            det = f" ({reasons})" if reasons else ""
+            click.echo(f"{label:<14} {st['state']}{det}")
+        return
+
+    table = Table(box=box.SIMPLE_HEAD)
+    table.add_column("Component", style="bold", no_wrap=True)
+    table.add_column("State", no_wrap=True)
+    table.add_column("Details")
+
+    for name, st in status["host_tools"].items():
+        reasons = "; ".join(st.get("reasons", [])) or "-"
+        table.add_row(name, _state_badge_rich(st["state"]), f"[dim]{reasons}[/dim]" if reasons != "-" else "[dim]-[/dim]")
+
+    table.add_row(pkg_label, _state_badge_rich(pkg_state), pkg_detail)
+
+    for label, key in (("Sandbox", "sandbox"), ("Live ISO", "live")):
+        st = status[key]
+        reasons = "; ".join(st.get("reasons", [])) or "-"
+        table.add_row(label, _state_badge_rich(st["state"]), f"[dim]{reasons}[/dim]" if reasons != "-" else "[dim]-[/dim]")
+
+    con.print(table)
+
+    if stale_list or missing_list:
+        limit = len(stale_list) if verbose else 10
+        for p_name, reason in stale_list[:limit]:
+            con.print(f"  [red]-[/red] stale: [bold]{p_name}[/bold] [dim]({reason})[/dim]")
+        if not verbose and len(stale_list) > 10:
+            con.print(f"  [dim]... and {len(stale_list) - 10} more stale (use -v)[/dim]")
+        if missing_list:
+            m_lim = len(missing_list) if verbose else 10
+            con.print(f"  [yellow]-[/yellow] missing: {', '.join(missing_list[:m_lim])}")
+            if not verbose and len(missing_list) > 10:
+                con.print(f"  [dim]... and {len(missing_list) - 10} more missing (use -v)[/dim]")
+
+
+def render_git_status(
+    entries: list[dict[str, Any]],
+    *,
+    is_tty: bool | None = None,
+    console: Console | None = None,
+) -> None:
+    """Render multi-repo git status as a compact Rich table on TTY or plain lines in CI/MCP."""
+    tty, con = _ui_console(is_tty, console)
+    if not tty:
+        for ent in entries:
+            state = "clean" if ent["clean"] else f"{len(ent['files'])} change(s)"
+            click.echo(f"{ent['label']:<14} {ent['branch']:<18} {state}")
+            for line in ent["files"]:
+                click.echo(f"  {line}")
+        return
+
+    table = Table(box=box.SIMPLE_HEAD)
+    table.add_column("Repository", style="bold", no_wrap=True)
+    table.add_column("Branch", style="cyan", no_wrap=True)
+    table.add_column("State", no_wrap=True)
+    table.add_column("Changes")
+
+    extra_dirty: list[tuple[str, list[str]]] = []
+    for ent in entries:
+        files: list[str] = ent["files"]
+        if ent["clean"]:
+            st_cell = "[green]✓ clean[/green]"
+            ch_cell = "[dim]-[/dim]"
+        else:
+            st_cell = f"[yellow]● {len(files)} change(s)[/yellow]"
+            preview = [f.strip() for f in files[:3]]
+            if len(files) > 3:
+                preview.append(f"+{len(files) - 3} more")
+                extra_dirty.append((ent["label"], files))
+            ch_cell = ", ".join(preview)
+        table.add_row(ent["label"], ent["branch"], st_cell, ch_cell)
+
+    con.print(table)
+    for label, files in extra_dirty:
+        con.print(f"[bold yellow]{label}:[/bold yellow]")
+        for line in files:
+            con.print(f"  [dim]{line}[/dim]")
+
+
+def render_git_diff(
+    diffs: list[tuple[str, str, str]],
+    total_repos: int,
+    *,
+    is_tty: bool | None = None,
+    console: Console | None = None,
+) -> None:
+    """Render non-empty multi-repo diffs with Rich rules on TTY or plain headers on non-TTY."""
+    tty, con = _ui_console(is_tty, console)
+    if not diffs:
+        if tty:
+            con.print(f"[green]✓[/green] Working tree clean across all {total_repos} repositories.")
+        else:
+            click.echo(f"Working tree clean across all {total_repos} repositories.")
+        return
+
+    for idx, (label, stat_text, diff_text) in enumerate(diffs):
+        if idx > 0:
+            con.print() if tty else click.echo("")
+        if tty:
+            con.print(Rule(f"[bold cyan]{label}[/bold cyan]", align="left"))
+            if stat_text.strip():
+                sys.stdout.write(stat_text)
+            if diff_text.strip():
+                sys.stdout.write(diff_text)
+            sys.stdout.flush()
+        else:
+            click.echo(f"=== Diff for: {label} ===")
+            if stat_text.strip():
+                click.echo(stat_text.rstrip("\n"))
+            if diff_text.strip():
+                click.echo(diff_text.rstrip("\n"))
+
+
+def render_build_plan(
+    steps: list[Any],
+    *,
+    is_tty: bool | None = None,
+    console: Console | None = None,
+) -> None:
+    """Render DAG build plan preview."""
+    tty, con = _ui_console(is_tty, console)
+    if not tty:
+        click.echo(f"Plan ({len(steps)} step(s)):")
+        for idx, step in enumerate(steps, 1):
+            tag = "[auto]" if not step.requires_confirm else "[confirm]"
+            click.echo(f"  {idx}. {tag} {step.kind}: {step.target} ({step.reason})")
+        return
+
+    con.print(f"[bold]Plan[/bold] [dim]({len(steps)} step(s))[/dim]")
+    for idx, step in enumerate(steps, 1):
+        badge = "[cyan]auto   [/cyan]" if not step.requires_confirm else "[yellow]confirm[/yellow]"
+        con.print(f"  [dim]{idx}.[/dim] {badge} [bold]{step.kind}: {step.target}[/bold] [dim]({step.reason})[/dim]")
+
+
+def render_clean_plan(
+    target: str,
+    sized_items: list[tuple[str, str]],
+    total_size: str,
+    *,
+    preserved_disk: str | None = None,
+    is_tty: bool | None = None,
+    console: Console | None = None,
+) -> None:
+    """Render destructive clean preview with per-path sizes."""
+    tty, con = _ui_console(is_tty, console)
+    if not tty:
+        click.echo(f"Clean plan for '{target}' ({len(sized_items)} item(s), {total_size}):")
+        for rel, sz in sized_items:
+            click.echo(f"  - {rel} ({sz})")
+        if preserved_disk is not None:
+            click.echo(
+                f"Note: preserving VM disk {preserved_disk} (pass --include-disk to remove it)."
+            )
+        return
+
+    con.print(f"[bold]Clean plan for '{target}'[/bold] [dim]({len(sized_items)} item(s), {total_size})[/dim]")
+    table = Table(box=None, show_header=False, pad_edge=False)
+    table.add_column("Path")
+    table.add_column("Size", style="dim", justify="right", no_wrap=True)
+    for rel, sz in sized_items:
+        table.add_row(f"  - {rel}", sz)
+    con.print(table)
+    if preserved_disk is not None:
+        con.print(
+            f"[yellow]Note: preserving VM disk {preserved_disk} (pass --include-disk to remove it).[/yellow]"
+        )

@@ -11,24 +11,11 @@ import click
 
 from rig.cli.app import cli_ctx, require_workspace
 from rig.core.runner import is_non_interactive
-from rig.core.ui import StepRunner
+from rig.core.ui import StepRunner, render_workspace_status
 from rig.mcp.registry import tool_meta
 from rig.projects.base import Project
 from rig.projects.git import git_diff, git_pull, git_status, git_tag
 from rig.projects.registry import ProjectRegistry, resolve_standalone_ci_target
-
-
-def _state_color(state: str) -> str:
-    if state == "UP-TO-DATE":
-        return "green"
-    return "yellow" if state == "MISSING" else "red"
-
-
-def _echo_artifact_status(label: str, st: dict, *, width: int = 14, indent: str = "") -> None:
-    click.echo(f"{indent}{label:<{width}} ", nl=False)
-    click.secho(st["state"], fg=_state_color(st["state"]), bold=True)
-    for reason in st.get("reasons", []):
-        click.echo(f"{indent}  - {reason}")
 
 
 def _resolve_ci_projects(
@@ -110,33 +97,7 @@ def register_commands(main: click.Group) -> None:
             click.echo(json.dumps(status, indent=2))
             return
 
-        click.echo("Host tools:")
-        for name, st in status["host_tools"].items():
-            _echo_artifact_status(name, st, width=12, indent="  ")
-
-        pkg = status["packages"]
-        fresh_n = len(pkg["fresh"])
-        stale_list = pkg["stale"]
-        missing_list = pkg["missing"]
-        pkg_label = f"Packages ({group}):" if group else "Packages:"
-        click.echo(f"{pkg_label:<14} ", nl=False)
-        if not stale_list and not missing_list:
-            click.secho(f"UP-TO-DATE ({fresh_n} built)", fg="green", bold=True)
-        else:
-            click.secho(
-                f"{fresh_n} fresh, {len(stale_list)} stale, {len(missing_list)} missing",
-                fg="yellow" if not stale_list else "red",
-                bold=True,
-            )
-            limit = len(stale_list) if verbose else 10
-            for p_name, reason in stale_list[:limit]:
-                click.echo(f"  - stale: {p_name} ({reason})")
-            if missing_list:
-                m_lim = len(missing_list) if verbose else 10
-                click.echo(f"  - missing: {', '.join(missing_list[:m_lim])}")
-
-        _echo_artifact_status("Sandbox:", status["sandbox"])
-        _echo_artifact_status("Live ISO:", status["live"])
+        render_workspace_status(status, group=group, verbose=verbose or cli_ctx(ctx).verbose)
 
     @main.command(name="build")
     @click.argument("target", required=False, default=None)
