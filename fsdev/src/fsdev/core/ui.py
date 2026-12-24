@@ -83,15 +83,7 @@ def extract_metric(output: str, *, failed: bool = False) -> str:
     if not output:
         return ""
 
-    # 1. pytest summary line (scan in reverse)
-    for line in reversed(output.splitlines()):
-        stripped = line.strip().strip("=").strip()
-        if _PYTEST_SUMMARY_RE.search(stripped):
-            summary = re.sub(r"\s+in\s+[\d.]+s.*$", "", stripped).strip()
-            if summary:
-                return summary
-
-    # 2. cargo test (sum across all test binaries)
+    # 1. cargo test (check before pytest because cargo's "0 passed ... in 0.00s" matches pytest regex)
     cargo_matches = _CARGO_TEST_RE.findall(output)
     if cargo_matches:
         passed = sum(int(p) for p, _, _ in cargo_matches)
@@ -106,6 +98,14 @@ def extract_metric(output: str, *, failed: bool = False) -> str:
             parts.append(f"{ignored} ignored")
         if parts:
             return ", ".join(parts)
+
+    # 2. pytest summary line (scan in reverse)
+    for line in reversed(output.splitlines()):
+        stripped = line.strip().strip("=").strip()
+        if _PYTEST_SUMMARY_RE.search(stripped):
+            summary = re.sub(r"\s+in\s+[\d.]+s.*$", "", stripped).strip()
+            if summary:
+                return summary
 
     # 3. ruff check
     if "All checks passed!" in output:

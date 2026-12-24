@@ -28,6 +28,15 @@ def test_extract_metric_pytest_cargo_ruff_fmt():
     )
     assert extract_metric(cargo_multi, failed=True) == "15 passed, 2 failed, 1 ignored"
 
+    cargo_with_doctest_zero = (
+        "test result: ok. 85 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.91s\n"
+        "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n"
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n"
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n"
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n"
+    )
+    assert extract_metric(cargo_with_doctest_zero) == "89 passed"
+
     assert extract_metric("All checks passed!\n") == "all checks passed"
     assert extract_metric("Found 3 errors.\n", failed=True) == "3 error(s)"
     assert extract_metric("Diff in /tmp/foo.rs:10:\n", failed=True) == "formatting diffs"
