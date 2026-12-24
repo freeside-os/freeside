@@ -56,7 +56,7 @@ class PythonPexProject(PythonProject):
         with build_progress(self.name, verbose=verbose):
             with build_lock(self.cfg.build_dir, "host"):
                 dist_name, entry = read_pyproject_pex_meta(self.repo_dir)
-                run_cmd(["uv", "sync"], cwd=self.repo_dir, verbose=verbose)
+                run_cmd(["uv", "sync"], cwd=self.repo_dir, verbose=verbose, strip_virtual_env=True)
                 out_pex = self.cfg.build_dir / entry
                 run_cmd(
                     [
@@ -74,6 +74,7 @@ class PythonPexProject(PythonProject):
                     ],
                     cwd=self.repo_dir,
                     verbose=verbose,
+                    strip_virtual_env=True,
                 )
                 sync = self.repo_cfg.package_sync
                 if sync and sync.mode == "binary":

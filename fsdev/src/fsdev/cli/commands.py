@@ -203,14 +203,6 @@ def register_commands(main: click.Group) -> None:
             target, pkg=pkg_name, pkg_group=pkg_group, dependents=dependents
         )
 
-        if kind in ("sandbox", "all") and is_non_interactive(cli.non_interactive) and not cli.yes:
-            click.secho(
-                f"Refusing '{kind}' build in non-interactive mode without --yes.",
-                fg="red",
-                err=True,
-            )
-            raise SystemExit(2)
-
         steps = ws.plan(
             target,
             pkg=pkg_name,
@@ -219,6 +211,21 @@ def register_commands(main: click.Group) -> None:
             force=force,
             explicit=True,
         )
+        if (
+            steps
+            and not cli.dry_run
+            and not cli.no_rebuild
+            and kind in ("sandbox", "live-iso", "all")
+            and is_non_interactive(cli.non_interactive)
+            and not cli.yes
+        ):
+            click.secho(
+                f"Refusing '{kind}' build in non-interactive mode without --yes.",
+                fg="red",
+                err=True,
+            )
+            raise SystemExit(2)
+
         flags = cli.plan_flags()
         flags["verbose"] = verbose or cli.verbose
         ws.execute_plan(steps, keep_sandbox=keep_sandbox, run_tests=not no_tests, **flags)

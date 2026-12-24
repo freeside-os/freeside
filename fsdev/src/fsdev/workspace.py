@@ -2,18 +2,17 @@
 
 from __future__ import annotations
 
-import os
-import sys
 from dataclasses import dataclass
 from typing import Any
 
 import click
 
+from fsdev.artifacts.live_iso import LiveIsoArtifact
 from fsdev.artifacts.packages import PackagesArtifact
 from fsdev.artifacts.sandbox import SandboxArtifact
-from fsdev.artifacts.live_iso import LiveIsoArtifact
 from fsdev.config import FsdevConfig
 from fsdev.core.metadata import host_tools_info_path
+from fsdev.core.runner import is_non_interactive
 from fsdev.projects.registry import ProjectRegistry
 
 
@@ -25,16 +24,12 @@ class PlanStep:
     requires_confirm: bool
 
 
-def is_non_interactive(flag: bool) -> bool:
-    if flag:
-        return True
-    if os.environ.get("FSDEV_NON_INTERACTIVE") == "1":
-        return True
-    return not sys.stdin.isatty()
-
-
 class Workspace:
     """Top-level domain facade combining Projects and OS Artifacts."""
+
+    _SANDBOX_HOST_TOOLS: tuple[str, ...] = ("fstools", "straylight")
+    _PKG_HOST_TOOLS: tuple[str, ...] = ("straylight", "fstools")
+    _LIVE_HOST_TOOLS: tuple[str, ...] = ("straylight", "fstools", "installer")
 
     def __init__(self, cfg: FsdevConfig) -> None:
         self.cfg = cfg
@@ -59,8 +54,11 @@ class Workspace:
         pkg_group: str | None = None,
         dependents: str | None = None,
     ) -> tuple[str, str]:
-        if sum(bool(x) for x in (pkg, pkg_group, dependents)) > 1:
+        pkg_flags = sum(bool(x) for x in (pkg, pkg_group, dependents))
+        if pkg_flags > 1:
             raise ValueError("Specify at most one of --pkg, --pkg-group, or --dependents.")
+        if pkg_flags and target is not None:
+            raise ValueError("Cannot combine a positional target with --pkg, --pkg-group, or --dependents.")
         if pkg:
             return ("pkg", pkg)
         if pkg_group:
@@ -110,6 +108,21 @@ class Workspace:
     ) -> list[str]:
         return sorted(p for p in stale_pkg_names if pkg_groups.get(p) == group)
 
+    def _sandbox_step_if_stale(
+        self, sandbox_status: dict[str, Any], host_rebuilt: set[str]
+    ) -> PlanStep | None:
+        if sandbox_status["state"] == "UP-TO-DATE" and "fstools" not in host_rebuilt:
+            return None
+        reason = (
+            "; ".join(sandbox_status.get("reasons", []))
+            or (
+                "fstools host tool rebuilt (sandbox input invalidated)"
+                if "fstools" in host_rebuilt
+                else sandbox_status["state"]
+            )
+        )
+        return PlanStep(kind="sandbox", target="sandbox-root.tgz", reason=reason, requires_confirm=True)
+
     def plan(
         self,
         target: str | None = None,
@@ -153,7 +166,7 @@ class Workspace:
         steps: list[PlanStep] = []
 
         if kind == "sandbox":
-            host_steps = self._stale_host_steps(host_status, ("fstools", "straylight"))
+            host_steps = self._stale_host_steps(host_status, self._SANDBOX_HOST_TOOLS)
             steps.extend(host_steps)
             if "fstools" in {s.target for s in host_steps}:
                 stale_pkg_names = stale_pkg_names | {"fstools"}
@@ -183,16 +196,11 @@ class Workspace:
             return steps
 
         if kind in ("pkg", "group", "dependents", "stale"):
-            host_steps = self._stale_host_steps(host_status, ("straylight", "fstools"))
+            host_steps = self._stale_host_steps(host_status, self._PKG_HOST_TOOLS)
             steps.extend(host_steps)
-            host_rebuilt = {s.target for s in host_steps}
-            sandbox_stale = sandbox_status["state"] != "UP-TO-DATE" or "fstools" in host_rebuilt
-            if sandbox_stale:
-                reason = (
-                    "; ".join(sandbox_status.get("reasons", []))
-                    or ("fstools host tool rebuilt (sandbox input invalidated)" if "fstools" in host_rebuilt else sandbox_status["state"])
-                )
-                steps.append(PlanStep(kind="sandbox", target="sandbox-root.tgz", reason=reason, requires_confirm=True))
+            sb_step = self._sandbox_step_if_stale(sandbox_status, {s.target for s in host_steps})
+            if sb_step is not None:
+                steps.append(sb_step)
             if kind == "pkg":
                 steps.append(PlanStep(kind="package", target=val, reason="requested package build", requires_confirm=not explicit))
             elif kind == "group":
@@ -204,19 +212,16 @@ class Workspace:
             return steps
 
         # "live-iso" or "all"
-        host_steps = self._stale_host_steps(host_status, ("straylight", "fstools", "installer"))
+        host_steps = self._stale_host_steps(host_status, self._LIVE_HOST_TOOLS)
         steps.extend(host_steps)
         host_rebuilt = {s.target for s in host_steps}
         live_inputs_bad = bool(live_status.get("stale_inputs") or live_status.get("missing_inputs"))
         live_needs_pkg_build = live_inputs_bad or bool(host_rebuilt)
 
-        sandbox_stale = sandbox_status["state"] != "UP-TO-DATE" or "fstools" in host_rebuilt
-        if live_needs_pkg_build and sandbox_stale:
-            reason = (
-                "; ".join(sandbox_status.get("reasons", []))
-                or ("fstools host tool rebuilt (sandbox input invalidated)" if "fstools" in host_rebuilt else sandbox_status["state"])
-            )
-            steps.append(PlanStep(kind="sandbox", target="sandbox-root.tgz", reason=reason, requires_confirm=True))
+        if live_needs_pkg_build:
+            sb_step = self._sandbox_step_if_stale(sandbox_status, host_rebuilt)
+            if sb_step is not None:
+                steps.append(sb_step)
 
         if live_needs_pkg_build:
             planned_groups: list[str] = []

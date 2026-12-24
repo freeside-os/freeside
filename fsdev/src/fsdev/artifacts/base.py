@@ -10,9 +10,14 @@ from fsdev.config import FsdevConfig
 
 
 def ensure_fstools_importable(cfg: FsdevConfig) -> None:
-    fstools_src = str(cfg.repo_dir("fstools") / "src")
-    if fstools_src not in sys.path:
-        sys.path.insert(0, fstools_src)
+    if "fstools" not in cfg.repos:
+        raise FileNotFoundError("Repository 'fstools' is not configured in freeside.toml.")
+    fstools_src = cfg.repo_dir("fstools") / "src"
+    if not fstools_src.is_dir():
+        raise FileNotFoundError(f"fstools source directory not found: {fstools_src}")
+    src_str = str(fstools_src)
+    if src_str not in sys.path:
+        sys.path.insert(0, src_str)
 
 
 class Artifact(ABC):

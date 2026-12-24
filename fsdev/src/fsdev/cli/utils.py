@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import click
 
-from fsdev.cli.app import require_workspace
+from fsdev.cli.app import cli_ctx, require_workspace
 from fsdev.mcp.registry import tool_meta
 from fsdev.utils.disk import inspect_disk, update_uki
 from fsdev.utils.pkg import run_fstools_cmd
@@ -159,4 +159,10 @@ def disk_inspect_cmd(
 @tool_meta(read_only=False, affected_repos=(), lock_scope="live", agent_allowed=True)
 def disk_update_uki_cmd(ctx: click.Context, disk: str | None) -> None:
     """Update the UKI inside the target disk's EFI system partition."""
-    update_uki(require_workspace(ctx).cfg, disk_override=disk)
+    cli = cli_ctx(ctx)
+    update_uki(
+        require_workspace(ctx).cfg,
+        disk_override=disk,
+        yes=cli.yes,
+        non_interactive=cli.non_interactive,
+    )

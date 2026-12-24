@@ -16,6 +16,15 @@ import click
 from rich.console import Console
 
 
+def is_non_interactive(flag: bool = False) -> bool:
+    """Return True when stdin is non-interactive or non-interactive mode was requested."""
+    if flag:
+        return True
+    if os.environ.get("FSDEV_NON_INTERACTIVE") == "1":
+        return True
+    return not sys.stdin.isatty()
+
+
 def run_cmd(
     cmd: list[str],
     *,

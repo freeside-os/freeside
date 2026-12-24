@@ -22,6 +22,11 @@ from fsdev.utils.disk import (
 from fsdev.utils.pkg import run_fstools_cmd
 
 
+def _qemu_escape_value(val: str) -> str:
+    """Escape commas for QEMU key=value option strings."""
+    return val.replace(",", ",,")
+
+
 def build_qemu_argv(
     cfg: FsdevConfig,
     *,
@@ -54,14 +59,14 @@ def build_qemu_argv(
         "-smp", str(q.cpus),
         "-bios", q.ovmf,
         "-device", "ahci,id=sata",
-        "-drive", f"file={disk_path},id=primary_disk,format=raw,if=none",
+        "-drive", f"file={_qemu_escape_value(str(disk_path))},id=primary_disk,format=raw,if=none",
         "-device", f"ide-hd,bus=sata.0,drive=primary_disk,bootindex={'1' if installed else '2'}",
     ])
 
     if not installed:
         argv.extend([
             "-device", "qemu-xhci,id=xhci",
-            "-drive", f"file={iso_path},id=usbkey,format=raw,if=none",
+            "-drive", f"file={_qemu_escape_value(str(iso_path))},id=usbkey,format=raw,if=none",
             "-device", "usb-storage,bus=xhci.0,drive=usbkey,removable=on,bootindex=1",
         ])
 

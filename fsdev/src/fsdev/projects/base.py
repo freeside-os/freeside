@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from abc import ABC
 from pathlib import Path
 
 import click
@@ -18,7 +17,7 @@ from fsdev.core.metadata import (
 from fsdev.core.runner import run_cmd
 
 
-class Project(ABC):
+class Project:
     """Base domain object for any repository/project in the Freeside workspace."""
 
     is_buildable: bool = False

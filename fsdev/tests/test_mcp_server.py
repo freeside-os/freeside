@@ -236,10 +236,52 @@ def test_mcp_real_subprocess_cancellation(tmp_path: Path):
         await asyncio.sleep(0.1)
         assert not task.done()
         task.cancel()
-        try:
+        with pytest.raises(asyncio.CancelledError):
             await task
-            assert False, "Expected CancelledError"
-        except asyncio.CancelledError:
-            pass
+
+    asyncio.run(_run())
+
+
+def test_mcp_rejects_unknown_args_non_object_msg_and_duplicate_id(tmp_path: Path):
+    cfg = _make_cfg(tmp_path)
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def slow_runner(argv: list[str], cwd: Path, env: dict[str, str]) -> tuple[int, str]:
+        started.set()
+        await release.wait()
+        return 0, "done"
+
+    async def _run():
+        srv = FsdevMcpServer(cfg, subprocess_runner=slow_runner, fsdev_exe="/usr/bin/fsdev")
+        writer = _MemWriter()
+
+        # 1. Non-object JSON message -> -32600 instead of AttributeError
+        await srv.handle_message(["not", "an", "object"], writer)  # type: ignore[arg-type]
+        assert writer.lines[-1]["error"]["code"] == -32600
+
+        # 2. Unknown argument rejected by build_cli_argv
+        tool = srv.tools_by_name["fsdev_utils_pkg_verify"]
+        with pytest.raises(ValueError, match="Unknown argument"):
+            build_cli_argv(
+                tool,
+                {"bogus_flag": "1"},
+                default_workspace=cfg.workspace_root,
+                fsdev_exe="/usr/bin/fsdev",
+            )
+
+        # 3. Duplicate in-flight request id rejected with -32600
+        await srv.handle_message(
+            {"jsonrpc": "2.0", "id": 99, "method": "tools/call", "params": {"name": "fsdev_status", "arguments": {}}},
+            writer,  # type: ignore[arg-type]
+        )
+        await asyncio.wait_for(started.wait(), timeout=2.0)
+        await srv.handle_message(
+            {"jsonrpc": "2.0", "id": 99, "method": "tools/call", "params": {"name": "fsdev_status", "arguments": {}}},
+            writer,  # type: ignore[arg-type]
+        )
+        assert writer.lines[-1]["error"]["code"] == -32600
+        release.set()
+        await asyncio.gather(*list(srv._in_flight.values()), return_exceptions=True)
 
     asyncio.run(_run())

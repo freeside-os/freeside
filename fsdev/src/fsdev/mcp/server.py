@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
 import sys
 from pathlib import Path
 from typing import Any, Awaitable, Callable
@@ -98,6 +99,19 @@ def _validate_allowed_path(path: Path, allowed_roots: tuple[Path, ...], label: s
     raise ValueError(f"{label} {resolved} is outside allowed root(s): {roots_str}")
 
 
+def _resolve_fsdev_exe(fsdev_exe: str | None) -> str:
+    if fsdev_exe:
+        return fsdev_exe
+    raw = sys.argv[0]
+    found = shutil.which(raw)
+    if found:
+        return found
+    p = Path(raw)
+    if p.exists():
+        return str(p.resolve())
+    return raw
+
+
 def build_cli_argv(
     tool_def: dict[str, Any],
     arguments: dict[str, Any],
@@ -108,6 +122,11 @@ def build_cli_argv(
 ) -> tuple[list[str], Path, dict[str, str]]:
     """Translate MCP tool arguments into `(argv, cwd, env)` for `fsdev`."""
     meta = tool_def["_meta"]
+    allowed_keys = {p["name"] for p in meta.get("parameters", [])} | {"_workspace", "_build_root"}
+    unknown_keys = sorted(set(arguments.keys()) - allowed_keys)
+    if unknown_keys:
+        raise ValueError(f"Unknown argument(s) for {tool_def['name']}: {', '.join(unknown_keys)}")
+
     roots = allowed_roots if allowed_roots is not None else (default_workspace.resolve(),)
     ws_raw = arguments.get("_workspace")
     ws_path = (
@@ -126,7 +145,7 @@ def build_cli_argv(
         env["STRAYLIGHT_BUILDER_ROOT"] = str(bpath)
         env["STRAYLIGHT_BUILDER_OUTPUT_ROOT"] = str(bpath / "packages")
 
-    exe = fsdev_exe or sys.argv[0]
+    exe = _resolve_fsdev_exe(fsdev_exe)
     argv = [exe, "--non-interactive", "--workspace", str(ws_path), *meta["cli_args"]]
 
     for p in meta.get("parameters", []):
@@ -163,7 +182,8 @@ async def _default_subprocess_runner(
     )
     try:
         stdout_b, _ = await proc.communicate()
-        return proc.returncode or 0, stdout_b.decode("utf-8", errors="replace")
+        rc = proc.returncode if proc.returncode is not None else 1
+        return rc, stdout_b.decode("utf-8", errors="replace")
     except asyncio.CancelledError:
         if proc.returncode is None:
             proc.terminate()
@@ -247,12 +267,21 @@ class FsdevMcpServer:
                 _jsonrpc_ok(req_id, {"content": [{"type": "text", "text": f"Error: {exc}"}], "isError": True}),
             )
         finally:
-            self._in_flight.pop(req_id, None)
+            if self._in_flight.get(req_id) is asyncio.current_task():
+                self._in_flight.pop(req_id, None)
 
-    async def handle_message(self, msg: dict[str, Any], writer: asyncio.StreamWriter) -> None:
+    async def handle_message(self, msg: Any, writer: asyncio.StreamWriter) -> None:
+        if not isinstance(msg, dict):
+            await self._send(writer, _jsonrpc_error(None, -32600, "Invalid Request: expected JSON object"))
+            return
+
         method = msg.get("method")
         req_id = msg.get("id")
         params = msg.get("params") or {}
+        if not isinstance(params, dict):
+            if req_id is not None:
+                await self._send(writer, _jsonrpc_error(req_id, -32602, "Invalid params: expected JSON object"))
+            return
 
         if method == "notifications/cancelled":
             task = self._in_flight.get(params.get("requestId"))
@@ -286,6 +315,9 @@ class FsdevMcpServer:
             return
 
         if method == "tools/call":
+            if req_id in self._in_flight:
+                await self._send(writer, _jsonrpc_error(req_id, -32600, f"Duplicate in-flight request id: {req_id!r}"))
+                return
             task = asyncio.create_task(self._handle_call_tool(req_id, params, writer))
             self._in_flight[req_id] = task
             return

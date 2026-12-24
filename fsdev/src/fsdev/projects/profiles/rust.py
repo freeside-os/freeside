@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
+import tempfile
 import tomllib
 from pathlib import Path
 
@@ -47,7 +49,22 @@ def _create_deterministic_tarball(workspace_root: Path, rel_path: str, archive_p
     ]
     tar_proc = subprocess.run(tar_cmd, capture_output=True, check=True)
     gz_proc = subprocess.run(["gzip", "-n"], input=tar_proc.stdout, capture_output=True, check=True)
-    archive_path.write_bytes(gz_proc.stdout)
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb",
+            dir=archive_path.parent,
+            prefix=f".{archive_path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as tmp:
+            tmp_path = Path(tmp.name)
+            tmp.write(gz_proc.stdout)
+        os.replace(tmp_path, archive_path)
+    except Exception:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
+        raise
 
 
 class RustProject(Project):

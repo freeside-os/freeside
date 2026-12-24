@@ -160,6 +160,8 @@ def test_resolve_build_target_and_default_all_ci(tmp_path: Path):
         ws.resolve_build_target("nonexistent")
     with pytest.raises(ValueError):
         ws.resolve_build_target(None, pkg="zlib", pkg_group="base")
+    with pytest.raises(ValueError, match="Cannot combine"):
+        ws.resolve_build_target("tools", pkg="zlib")
 
     ci_targets = ws.projects.resolve_ci_targets()
     assert {p.name for p in ci_targets} == {"straylight", "fstools", "installer"}
@@ -187,3 +189,49 @@ def test_mcp_tool_registry_flags(tmp_path: Path):
     assert by_id["git tag"]["agent_allowed"] is False
     inspect_params = {p["name"] for p in by_id["utils disk inspect"]["parameters"]}
     assert "passphrase" not in inspect_params
+
+
+def test_disk_subvol_injection_and_symlink_escape_rejected(tmp_path: Path):
+    from fsdev.utils.disk import _resolve_confined_path, _validate_subvol
+
+    assert _validate_subvol("@rootfs_gen0") == "@rootfs_gen0"
+    for bad in ("@rootfs,rw", "@rootfs,exec", "../escape", "sub vol", ""):
+        with pytest.raises(ValueError, match="Invalid Btrfs subvolume"):
+            _validate_subvol(bad)
+
+    mnt = tmp_path / "mnt"
+    mnt.mkdir()
+    outside = tmp_path / "secret.txt"
+    outside.write_text("secret", encoding="utf-8")
+    (mnt / "inside.txt").write_text("ok", encoding="utf-8")
+    (mnt / "escape_link").symlink_to(outside)
+
+    assert _resolve_confined_path(str(mnt), "/inside.txt") == (mnt / "inside.txt").resolve()
+    with pytest.raises(ValueError, match="escapes mounted filesystem root"):
+        _resolve_confined_path(str(mnt), "/escape_link")
+
+
+def test_qemu_argv_escapes_commas_in_paths(tmp_path: Path):
+    cfg = _make_cfg(tmp_path, disk="build/my,disk.img")
+    argv = build_qemu_argv(cfg, installed=True)
+    assert any("file=" in a and "my,,disk.img" in a for a in argv)
+
+
+def test_dry_run_heavy_build_allowed_in_non_interactive(tmp_path: Path):
+    from click.testing import CliRunner
+
+    cfg = _make_cfg(tmp_path)
+    fake_status = {
+        "host_tools": {},
+        "packages": {"fresh": [], "stale": [], "missing": []},
+        "sandbox": {"state": "MISSING", "reasons": ["missing"]},
+        "live": {"state": "MISSING", "reasons": ["missing"], "stale_inputs": [], "missing_inputs": []},
+    }
+    runner = CliRunner()
+    with (
+        patch("fsdev.workspace.Workspace.evaluate_status", return_value=fake_status),
+        patch("fsdev.workspace.Workspace._load_package_groups", return_value={}),
+    ):
+        res = runner.invoke(main, ["--workspace", str(cfg.workspace_root), "--non-interactive", "--dry-run", "build", "sandbox"])
+    assert res.exit_code == 0
+    assert "Plan (" in res.output

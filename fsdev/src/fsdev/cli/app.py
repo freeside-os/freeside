@@ -97,7 +97,7 @@ def cli_entry(args: list[str] | None = None) -> None:
         sys.exit(1)
     except SystemExit:
         raise
-    except (RuntimeError, FileNotFoundError, ValueError, KeyError, subprocess.CalledProcessError) as exc:
+    except (RuntimeError, OSError, ValueError, KeyError, subprocess.CalledProcessError) as exc:
         if os.environ.get("FSDEV_DEBUG") == "1":
             raise
         click.secho(f"Error: {exc}", fg="red", err=True)

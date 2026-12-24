@@ -11,7 +11,7 @@ class PackagesProject(Project):
     def lint_commands(self) -> list[tuple[str, list[str]]]:
         if self.cfg and (self.cfg.build_dir / "fstools").is_file():
             return [("pkg verify", [str(self.cfg.build_dir / "fstools"), "pkg", "verify", "--all"])]
-        if self.cfg and self.cfg.repo_dir("fstools").is_dir():
+        if self.cfg and "fstools" in self.cfg.repos and self.cfg.repo_dir("fstools").is_dir():
             return [
                 (
                     "pkg verify",

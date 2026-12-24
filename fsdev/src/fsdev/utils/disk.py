@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -12,9 +13,11 @@ from pathlib import Path
 import click
 
 from fsdev.config import FsdevConfig
+from fsdev.core.runner import is_non_interactive
 
 _DEFAULT_ESP_OFFSET = 1048576
 _CAT_LINE_LIMIT = 400
+_VALID_SUBVOL_RE = re.compile(r"^[A-Za-z0-9_@./-]+$")
 
 
 def resolve_disk_path(cfg: FsdevConfig, disk_override: str | None = None) -> Path:
@@ -54,7 +57,13 @@ def _echo_truncated(text: str, limit: int = _CAT_LINE_LIMIT) -> None:
         click.echo(f"... [truncated: showing {limit} of {len(lines)} lines]")
 
 
-def check_block_device_safe(path: Path, *, yes: bool = False, non_interactive: bool = False) -> None:
+def check_block_device_safe(
+    path: Path,
+    *,
+    yes: bool = False,
+    non_interactive: bool = False,
+    action_prompt: str = "Pass {path} read-write to QEMU?",
+) -> None:
     """Verify no partitions on a block device are mounted and confirm before RW access."""
     mp_res = subprocess.run(
         ["lsblk", "-no", "MOUNTPOINT", str(path)],
@@ -80,9 +89,9 @@ def check_block_device_safe(path: Path, *, yes: bool = False, non_interactive: b
     desc = info_res.stdout.strip() or str(path)
     click.secho(f"Target disk is a physical block device: {desc}", fg="yellow", bold=True)
     if not yes:
-        if non_interactive or os.environ.get("FSDEV_NON_INTERACTIVE") == "1":
+        if is_non_interactive(non_interactive):
             raise SystemExit(2)
-        if not click.confirm(f"Pass {path} read-write to QEMU?", default=False):
+        if not click.confirm(action_prompt.format(path=path), default=False):
             raise SystemExit(1)
 
 
@@ -108,7 +117,12 @@ def update_uki(
     if not disk_path.exists():
         raise FileNotFoundError(f"Disk image not found: {disk_path}")
     if is_block_device(disk_path):
-        check_block_device_safe(disk_path, yes=yes, non_interactive=non_interactive)
+        check_block_device_safe(
+            disk_path,
+            yes=yes,
+            non_interactive=non_interactive,
+            action_prompt="Write updated UKI to physical block device {path}?",
+        )
 
     tarballs = sorted(
         cfg.output_dir.glob("linux-uki-*.tar.gz"),
@@ -167,10 +181,25 @@ def _find_luks_partition(loop_dev: str, disk_path: Path) -> str:
     raise RuntimeError(f"No LUKS2 partition found on {disk_path}")
 
 
+def _validate_subvol(subvol: str) -> str:
+    if not subvol or not _VALID_SUBVOL_RE.match(subvol) or ".." in Path(subvol).parts:
+        raise ValueError(f"Invalid Btrfs subvolume name: {subvol!r}")
+    return subvol
+
+
+def _resolve_confined_path(mnt_dir: str, req_path: str) -> Path:
+    root = Path(mnt_dir).resolve()
+    target = (root / req_path.lstrip("/")).resolve()
+    if not target.is_relative_to(root):
+        raise ValueError(f"Path {req_path!r} escapes mounted filesystem root.")
+    return target
+
+
 def _mount_btrfs_readonly(mapper_name: str, mnt_dir: str, *, subvol: str, mount_default: bool) -> None:
-    opts = "ro,norecovery" if (mount_default or subvol == "default") else f"ro,norecovery,subvol={subvol}"
+    safe_subvol = _validate_subvol(subvol)
+    opts = "ro,norecovery" if (mount_default or safe_subvol == "default") else f"ro,norecovery,subvol={safe_subvol}"
     if subprocess.run(["sudo", "-n", "mount", "-o", opts, f"/dev/mapper/{mapper_name}", mnt_dir], capture_output=True).returncode != 0:
-        fallback = "ro" if (mount_default or subvol == "default") else f"ro,subvol={subvol}"
+        fallback = "ro" if (mount_default or safe_subvol == "default") else f"ro,subvol={safe_subvol}"
         subprocess.run(["sudo", "-n", "mount", "-o", fallback, f"/dev/mapper/{mapper_name}", mnt_dir], check=True)
 
 
@@ -179,12 +208,13 @@ def _run_mounted_inspect_action(action: str, mnt_dir: str, req_path: str) -> Non
         subprocess.run(["sudo", "-n", "btrfs", "subvolume", "list", mnt_dir], check=True)
         subprocess.run(["sudo", "-n", "btrfs", "subvolume", "get-default", mnt_dir], check=True)
     elif action == "ls":
-        subprocess.run(["ls", "-la", str(Path(mnt_dir) / req_path.lstrip("/"))], check=True)
+        target = _resolve_confined_path(mnt_dir, req_path)
+        subprocess.run(["ls", "-la", "--", str(target)], check=True)
     elif action == "cat":
-        target = Path(mnt_dir) / req_path.lstrip("/")
+        target = _resolve_confined_path(mnt_dir, req_path)
         _echo_truncated(target.read_text(encoding="utf-8", errors="replace"))
     elif action == "find":
-        target = Path(mnt_dir) / req_path.lstrip("/")
+        target = _resolve_confined_path(mnt_dir, req_path)
         subprocess.run(["find", str(target), "-maxdepth", "4"], check=True)
     else:
         raise ValueError(f"Unknown inspect action: {action!r}")
