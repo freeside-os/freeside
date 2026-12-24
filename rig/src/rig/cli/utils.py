@@ -267,6 +267,10 @@ def registry_serve_cmd(
 @click.pass_context
 @tool_meta(read_only=True, affected_repos=(), agent_allowed=True)
 def registry_pubkey_cmd(ctx: click.Context, path_only: bool) -> None:
-    """Print the dev Ed25519 signing public key (or its path)."""
+    """Print the dev Ed25519 signing key ID and public key (or its path)."""
     pub_path, pub_val = get_dev_pubkey(require_workspace(ctx).cfg)
-    click.echo(str(pub_path) if path_only else pub_val)
+    if path_only:
+        click.echo(str(pub_path))
+        return
+    click.echo(f"Key ID:     {pub_path.stem}")
+    click.echo(f"Public Key: {pub_val}")

@@ -106,3 +106,27 @@ def test_generate_local_repo_and_serve_argv(tmp_path: Path):
     assert "--listen" in scmd and "0.0.0.0:9090" in scmd
     assert "--admin-token" in scmd and "dev" in scmd
     assert (kdir / "allowed_signers").is_file()
+
+
+def test_registry_pubkey_cmd_prints_key_id_and_key(tmp_path: Path):
+    from click.testing import CliRunner
+
+    from rig.cli.app import main
+
+    cfg = _make_ws(tmp_path)
+    kdir = cfg.build_dir / "repo-keys"
+    kdir.mkdir(parents=True, exist_ok=True)
+    (kdir / "dev123.key").write_text("priv\n", encoding="utf-8")
+    (kdir / "dev123.pub").write_text("abcdef0123456789\n", encoding="utf-8")
+
+    runner = CliRunner()
+    res = runner.invoke(main, ["--workspace", str(cfg.workspace_root), "utils", "registry", "pubkey"])
+    assert res.exit_code == 0
+    assert "Key ID:     dev123" in res.output
+    assert "Public Key: abcdef0123456789" in res.output
+
+    res_path = runner.invoke(
+        main, ["--workspace", str(cfg.workspace_root), "utils", "registry", "pubkey", "--path-only"]
+    )
+    assert res_path.exit_code == 0
+    assert res_path.output.strip() == str(kdir / "dev123.pub")
