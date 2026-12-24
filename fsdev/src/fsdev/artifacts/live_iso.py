@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import platform
 import subprocess
+from pathlib import Path
 from typing import Any
 
 import click
@@ -122,7 +123,16 @@ class LiveIsoArtifact(Artifact):
             chown_to_user(self.cfg.workspace_root / self.cfg.live.iso)
             chown_to_user(self.cfg.build_dir / "meta" / "live-info.toml")
 
-    def clean(self, *, disk_override: str | None = None) -> None:
+    def clean_paths(self, *, disk_override: str | None = None, include_disk: bool = False) -> list[Path]:
+        iso_path = self.cfg.workspace_root / self.cfg.live.iso
+        meta_path = self.cfg.build_dir / "meta" / "live-info.toml"
+        disk_path = resolve_disk_path(self.cfg, disk_override)
+        paths = [p for p in (iso_path, meta_path) if p.exists()]
+        if include_disk and not (is_block_device(disk_path) or str(disk_path).startswith("/dev/")) and disk_path.exists():
+            paths.append(disk_path)
+        return paths
+
+    def clean(self, *, disk_override: str | None = None, include_disk: bool = False) -> None:
         iso_path = self.cfg.workspace_root / self.cfg.live.iso
         meta_path = self.cfg.build_dir / "meta" / "live-info.toml"
         disk_path = resolve_disk_path(self.cfg, disk_override)
@@ -132,10 +142,11 @@ class LiveIsoArtifact(Artifact):
         if meta_path.exists():
             meta_path.unlink()
 
-        if is_block_device(disk_path) or str(disk_path).startswith("/dev/"):
-            click.secho(f"Skipping block device {disk_path} during clean.", fg="yellow")
-        elif disk_path.exists():
-            disk_path.unlink()
+        if include_disk:
+            if is_block_device(disk_path) or str(disk_path).startswith("/dev/"):
+                click.secho(f"Skipping block device {disk_path} during clean.", fg="yellow")
+            elif disk_path.exists():
+                disk_path.unlink()
 
     def run(
         self,

@@ -86,6 +86,9 @@ class Project:
             f"Project {self.name!r} (kind={self.kind!r}) is not a buildable host tool."
         )
 
+    def clean_paths(self) -> list[Path]:
+        return []
+
     def clean(self) -> None:
         return
 

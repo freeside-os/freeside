@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import subprocess
+from pathlib import Path
 from typing import Any
 
 from fsdev.artifacts.base import Artifact, ensure_fstools_importable
@@ -57,6 +58,13 @@ class PackagesArtifact(Artifact):
                 env=self.cfg.straylight_env(),
                 verbose=verbose,
             )
+
+    def clean_paths(self) -> list[Path]:
+        candidates = (
+            self.cfg.output_dir,
+            self.cfg.build_dir / "meta" / "packages-info.toml",
+        )
+        return [p for p in candidates if p.exists()]
 
     def clean(self) -> None:
         subprocess.run(["sudo", "rm", "-rf", str(self.cfg.output_dir)], check=False)

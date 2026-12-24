@@ -28,6 +28,11 @@ class PythonProject(Project):
     def test_commands(self) -> list[tuple[str, list[str]]]:
         return [("pytest", ["uv", "run", "--all-groups", "pytest"])]
 
+    def clean_paths(self) -> list[Path]:
+        if not self.exists():
+            return []
+        return [self.repo_dir / sub for sub in (".venv", ".pytest_cache", "dist") if (self.repo_dir / sub).exists()]
+
     def clean(self) -> None:
         if not self.exists():
             return

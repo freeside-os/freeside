@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import subprocess
+from pathlib import Path
 from typing import Any
 
 import click
@@ -28,6 +29,14 @@ class SandboxArtifact(Artifact):
     def build(self, *, verbose: bool = True) -> None:
         with build_lock(self.cfg.build_dir, "sandbox"):
             run_fstools_cmd(self.cfg, ["sandbox", "build"], verbose=verbose)
+
+    def clean_paths(self) -> list[Path]:
+        candidates = (
+            self.cfg.build_dir / "sandbox",
+            self.cfg.build_dir / "sandbox-root.tgz",
+            self.cfg.build_dir / "meta" / "sandbox-info.toml",
+        )
+        return [p for p in candidates if p.exists()]
 
     def clean(self) -> None:
         subprocess.run(["sudo", "rm", "-rf", str(self.cfg.build_dir / "sandbox")], check=False)

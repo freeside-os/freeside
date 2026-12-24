@@ -103,12 +103,24 @@ hostfwd = ["tcp::2222-:22", "tcp::8080-:80"]
     assert "ide-hd,bus=sata.0,drive=primary_disk,bootindex=1" in argv_inst
 
 
-def test_live_clean_never_deletes_dev_path(tmp_path: Path):
-    cfg = _make_cfg(tmp_path, disk="/dev/sdz99")
+def test_live_clean_never_deletes_dev_path_and_preserves_disk_by_default(tmp_path: Path):
+    cfg = _make_cfg(tmp_path)
     (tmp_path / "build").mkdir()
     iso = tmp_path / "build" / "freeside-live.iso"
+    disk = tmp_path / "build" / "disk.img"
     iso.write_text("iso", encoding="utf-8")
+    disk.write_text("disk", encoding="utf-8")
+
     LiveIsoArtifact(cfg).clean()
+    assert not iso.exists()
+    assert disk.exists()
+
+    LiveIsoArtifact(cfg).clean(include_disk=True)
+    assert not disk.exists()
+
+    cfg_dev = _make_cfg(tmp_path, disk="/dev/sdz99")
+    iso.write_text("iso", encoding="utf-8")
+    LiveIsoArtifact(cfg_dev).clean(include_disk=True)
     assert not iso.exists()
 
 
@@ -133,8 +145,46 @@ def test_project_registry_profiles_and_clean(tmp_path: Path):
     assert py_proj.test_commands() == [("pytest", ["uv", "run", "--all-groups", "pytest"])]
 
     ws = Workspace(cfg)
-    ws.clean("installer")
+    ws.clean("installer", yes=True)
     assert not (tmp_path / "installer" / ".pytest_cache").exists()
+
+
+def test_clean_guardrails_required_target_dry_run_confirm(tmp_path: Path):
+    from click.testing import CliRunner
+
+    cfg = _make_cfg(tmp_path)
+    cache_dir = tmp_path / "installer" / ".pytest_cache"
+    cache_dir.mkdir(parents=True)
+    (cache_dir / "state").write_text("cached", encoding="utf-8")
+
+    runner = CliRunner()
+
+    # Bare `fsdev clean` requires an explicit target
+    res_missing = runner.invoke(main, ["--workspace", str(cfg.workspace_root), "clean"])
+    assert res_missing.exit_code == 2
+    assert cache_dir.exists()
+
+    # `--dry-run` previews paths and sizes without deleting
+    res_dry = runner.invoke(
+        main, ["--workspace", str(cfg.workspace_root), "clean", "installer", "--dry-run"]
+    )
+    assert res_dry.exit_code == 0
+    assert "Clean plan for 'installer'" in res_dry.output
+    assert cache_dir.exists()
+
+    # Non-interactive without `--yes` refuses with exit code 2
+    res_nonint = runner.invoke(
+        main, ["--workspace", str(cfg.workspace_root), "--non-interactive", "clean", "installer"]
+    )
+    assert res_nonint.exit_code == 2
+    assert cache_dir.exists()
+
+    # `--yes` deletes the target
+    res_yes = runner.invoke(
+        main, ["--workspace", str(cfg.workspace_root), "clean", "installer", "--yes"]
+    )
+    assert res_yes.exit_code == 0
+    assert not cache_dir.exists()
 
 
 def test_resolve_build_target_and_default_all_ci(tmp_path: Path):

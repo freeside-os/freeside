@@ -232,13 +232,32 @@ def register_commands(main: click.Group) -> None:
         require_workspace(ctx).sandbox.shell()
 
     @main.command(name="clean")
-    @click.argument("target", default="tools")
+    @click.argument("target")
     @click.option("--disk", default=None, help="Override disk path for 'live'/'all' (block devices are never deleted).")
+    @click.option("--include-disk", is_flag=True, help="Also delete the VM disk image when cleaning 'live' or 'all'.")
+    @click.option("--dry-run", is_flag=True, help="Preview paths and sizes to be deleted without removing anything.")
+    @click.option("-y", "--yes", is_flag=True, help="Skip confirmation prompt.")
     @click.pass_context
     @tool_meta(read_only=False, affected_repos=("straylight", "fstools", "installer", "wintermute"), agent_allowed=False)
-    def clean_cmd(ctx: click.Context, target: str, disk: str | None) -> None:
-        """Clean workspace artifacts: tools (default), sandbox, live, packages, all, or <project>."""
-        require_workspace(ctx).clean(target, disk_override=disk, verbose=cli_ctx(ctx).verbose)
+    def clean_cmd(
+        ctx: click.Context,
+        target: str,
+        disk: str | None,
+        include_disk: bool,
+        dry_run: bool,
+        yes: bool,
+    ) -> None:
+        """Clean workspace artifacts: tools, sandbox, live, packages, all, or <project>."""
+        cli = cli_ctx(ctx)
+        require_workspace(ctx).clean(
+            target,
+            disk_override=disk,
+            include_disk=include_disk,
+            dry_run=dry_run or cli.dry_run,
+            yes=yes or cli.yes,
+            non_interactive=cli.non_interactive,
+            verbose=cli.verbose,
+        )
 
     @main.command(name="lint")
     @click.argument("repo", required=False)

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Callable
 
 import click
@@ -17,6 +19,43 @@ from fsdev.core.metadata import host_tools_info_path
 from fsdev.core.runner import is_non_interactive
 from fsdev.core.ui import StepRunner
 from fsdev.projects.registry import ProjectRegistry
+from fsdev.utils.disk import is_block_device, resolve_disk_path
+
+
+def _path_size_bytes(path: Path) -> int:
+    """Return total byte size of a file or directory without following symlinks."""
+    try:
+        st = path.lstat()
+    except OSError:
+        return 0
+    if not os.path.isdir(path) or os.path.islink(path):
+        return st.st_size
+    total = 0
+    stack = [path]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(Path(entry.path))
+                        else:
+                            total += entry.stat(follow_symlinks=False).st_size
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    return total
+
+
+def _format_bytes(n: int) -> str:
+    val = float(n)
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if val < 1024.0 or unit == "TB":
+            return f"{int(val)} B" if unit == "B" else f"{val:.1f} {unit}"
+        val /= 1024.0
+    return f"{n} B"
 
 
 @dataclass(frozen=True)
@@ -367,11 +406,21 @@ class Workspace:
                     break
         runner.raise_on_failure()
 
+    def _rel_display(self, path: Path) -> str:
+        try:
+            return str(path.relative_to(self.cfg.workspace_root))
+        except ValueError:
+            return str(path)
+
     def clean(
         self,
-        target: str = "tools",
+        target: str,
         *,
         disk_override: str | None = None,
+        include_disk: bool = False,
+        dry_run: bool = False,
+        yes: bool = False,
+        non_interactive: bool = False,
         verbose: bool = False,
     ) -> None:
         if target not in ("tools", "sandbox", "live", "packages", "all"):
@@ -381,18 +430,77 @@ class Workspace:
                 )
 
         ops: list[tuple[str, Callable[[], None]]] = []
+        paths_to_remove: list[Path] = []
         if target in ("tools", "all"):
             for proj in self.projects.present():
                 ops.append((proj.name, proj.clean))
+                paths_to_remove.extend(proj.clean_paths())
+            meta = host_tools_info_path(self.cfg.build_dir)
+            if meta.exists():
+                paths_to_remove.append(meta)
         if target in ("sandbox", "all"):
             ops.append(("sandbox", self.sandbox.clean))
+            paths_to_remove.extend(self.sandbox.clean_paths())
         if target in ("live", "all"):
-            ops.append(("live", lambda: self.live_iso.clean(disk_override=disk_override)))
+            ops.append(
+                ("live", lambda: self.live_iso.clean(disk_override=disk_override, include_disk=include_disk))
+            )
+            paths_to_remove.extend(
+                self.live_iso.clean_paths(disk_override=disk_override, include_disk=include_disk)
+            )
         if target in ("packages", "all"):
             ops.append(("packages", self.packages.clean))
+            paths_to_remove.extend(self.packages.clean_paths())
         if target not in ("tools", "sandbox", "live", "packages", "all"):
             proj = self.projects.require(target)
             ops.append((proj.name, proj.clean))
+            paths_to_remove.extend(proj.clean_paths())
+
+        preserved_disk: Path | None = None
+        if target in ("live", "all") and not include_disk:
+            disk_path = resolve_disk_path(self.cfg, disk_override)
+            if not is_block_device(disk_path) and not str(disk_path).startswith("/dev/") and disk_path.exists():
+                preserved_disk = disk_path
+
+        if not paths_to_remove:
+            click.secho(f"Nothing to clean for '{target}'.", fg="green")
+            if preserved_disk is not None:
+                click.secho(
+                    f"Note: preserving VM disk {self._rel_display(preserved_disk)} (pass --include-disk to remove it).",
+                    fg="yellow",
+                )
+            return
+
+        sized = [(p, _path_size_bytes(p)) for p in paths_to_remove]
+        total_bytes = sum(sz for _, sz in sized)
+        click.echo(f"Clean plan for '{target}' ({len(sized)} item(s), {_format_bytes(total_bytes)}):")
+        for p, sz in sized:
+            click.echo(f"  - {self._rel_display(p)} ({_format_bytes(sz)})")
+        if preserved_disk is not None:
+            click.secho(
+                f"Note: preserving VM disk {self._rel_display(preserved_disk)} (pass --include-disk to remove it).",
+                fg="yellow",
+            )
+
+        if dry_run:
+            return
+
+        if not yes:
+            if is_non_interactive(non_interactive):
+                click.secho(
+                    f"Refusing destructive clean '{target}' in non-interactive mode without --yes.",
+                    fg="red",
+                    err=True,
+                )
+                raise SystemExit(2)
+            if not click.confirm(
+                f"Proceed with deleting {len(sized)} item(s) ({_format_bytes(total_bytes)})?",
+                default=False,
+            ):
+                raise SystemExit(1)
+
+        if target in ("sandbox", "packages", "all") and sys.stdin.isatty():
+            subprocess.run(["sudo", "-v"], check=True)
 
         with StepRunner(
             title="Clean",

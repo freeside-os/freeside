@@ -110,6 +110,10 @@ class RustProject(Project):
 
                 self.record_build()
 
+    def clean_paths(self) -> list[Path]:
+        target_dir = self.repo_dir / "target"
+        return [target_dir] if self.exists() and target_dir.exists() else []
+
     def clean(self) -> None:
         if self.exists():
             subprocess.run(["cargo", "clean"], cwd=str(self.repo_dir), check=False)
