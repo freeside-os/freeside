@@ -158,15 +158,19 @@ class Workspace:
         }
 
     def _sandbox_step_if_stale(
-        self, sandbox_status: dict[str, Any], host_rebuilt: set[str]
+        self,
+        sandbox_status: dict[str, Any],
+        synced_pkgs: set[str],
+        pkg_groups: dict[str, str],
     ) -> PlanStep | None:
-        if sandbox_status["state"] == "UP-TO-DATE" and "fstools" not in host_rebuilt:
+        sandbox_synced = sorted(p for p in synced_pkgs if pkg_groups.get(p) in ("base", "builder"))
+        if sandbox_status["state"] == "UP-TO-DATE" and not sandbox_synced:
             return None
         reason = (
             "; ".join(sandbox_status.get("reasons", []))
             or (
-                "fstools host tool rebuilt (sandbox input invalidated)"
-                if "fstools" in host_rebuilt
+                f"sandbox input package(s) invalidated: {', '.join(sandbox_synced)}"
+                if sandbox_synced
                 else sandbox_status["state"]
             )
         )
@@ -217,9 +221,9 @@ class Workspace:
         if kind == "sandbox":
             host_steps = self._stale_host_steps(host_status, self._SANDBOX_HOST_TOOLS)
             steps.extend(host_steps)
-            if "fstools" in {s.target for s in host_steps}:
-                stale_pkg_names = stale_pkg_names | {"fstools"}
-                pkg_groups.setdefault("fstools", "builder")
+            stale_pkg_names = stale_pkg_names | self._synced_packages_for_host_tools(
+                {s.target for s in host_steps}
+            )
 
             for grp in ("base", "builder"):
                 bad = self._bad_packages_in_group(stale_pkg_names, pkg_groups, grp)
@@ -247,7 +251,8 @@ class Workspace:
         if kind in ("pkg", "group", "dependents", "stale"):
             host_steps = self._stale_host_steps(host_status, self._PKG_HOST_TOOLS)
             steps.extend(host_steps)
-            sb_step = self._sandbox_step_if_stale(sandbox_status, {s.target for s in host_steps})
+            synced_pkgs = self._synced_packages_for_host_tools({s.target for s in host_steps})
+            sb_step = self._sandbox_step_if_stale(sandbox_status, synced_pkgs, pkg_groups)
             if sb_step is not None:
                 steps.append(sb_step)
             if kind == "pkg":
@@ -270,7 +275,7 @@ class Workspace:
         live_needs_pkg_build = live_inputs_bad or bool(synced_pkgs)
 
         if live_needs_pkg_build:
-            sb_step = self._sandbox_step_if_stale(sandbox_status, host_rebuilt)
+            sb_step = self._sandbox_step_if_stale(sandbox_status, synced_pkgs, pkg_groups)
             if sb_step is not None:
                 steps.append(sb_step)
 

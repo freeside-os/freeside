@@ -105,6 +105,36 @@ def test_build_plan_live_with_stale_straylight_plans_system_group(tmp_path: Path
     assert "straylight" in steps[1].reason
 
 
+def test_build_plan_live_with_stale_fstools_skips_sandbox_when_system_group(tmp_path: Path):
+    cfg = _make_cfg(tmp_path)
+    ws = Workspace(cfg)
+    fake_status = {
+        "host_tools": {
+            "straylight": {"state": "UP-TO-DATE", "reasons": []},
+            "fstools": {"state": "STALE", "reasons": ["source files modified"]},
+            "installer": {"state": "UP-TO-DATE", "reasons": []},
+        },
+        "packages": {"fresh": ["fstools"], "stale": [], "missing": []},
+        "sandbox": {"state": "UP-TO-DATE", "reasons": []},
+        "live": {"state": "UP-TO-DATE", "reasons": [], "stale_inputs": [], "missing_inputs": []},
+    }
+    with (
+        patch.object(ws, "evaluate_status", return_value=fake_status),
+        patch.object(
+            ws,
+            "_load_package_groups",
+            return_value={"fstools": "system", "straylight": "system", "freeside-installer": "live-image"},
+        ),
+    ):
+        steps = ws.plan("live-iso", explicit=True)
+
+    assert [(s.kind, s.target, s.requires_confirm) for s in steps] == [
+        ("host_tool", "fstools", False),
+        ("package_group", "system", True),
+        ("live_iso", "build/freeside-live.iso", False),
+    ]
+
+
 def test_confirm_and_execute_non_interactive_refuses_heavy(tmp_path: Path):
     cfg = _make_cfg(tmp_path)
     ws = Workspace(cfg)
