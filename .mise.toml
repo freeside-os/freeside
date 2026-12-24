@@ -4,12 +4,12 @@ uv = "0.12.1"
 just = "1.57.0"
 
 [env]
-_.path = "fsdev/.venv/bin{% if (config_root ~ '/wintermute') is dir %}:wintermute/.venv/bin{% endif %}"
+_.path = "rig/.venv/bin{% if (config_root ~ '/wintermute') is dir %}:wintermute/.venv/bin{% endif %}"
 
 [hooks]
 enter = """
-if [ -d fsdev ] && [ ! -x fsdev/.venv/bin/fsdev ]; then
-  uv sync --project fsdev --all-groups --quiet
+if [ -d rig ] && [ ! -x rig/.venv/bin/rig ]; then
+  uv sync --project rig --all-groups --quiet
 fi
 if [ -d wintermute ] && [ ! -x wintermute/.venv/bin/wintermute ]; then
   uv sync --project wintermute --all-groups --quiet

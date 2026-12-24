@@ -1,0 +1,73 @@
+"""OS packages artifact (straylight pkg build, packages-info.toml)."""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+from typing import Any
+
+from rig.artifacts.base import Artifact, ensure_fstools_importable
+from rig.core.locks import build_lock
+from rig.core.runner import run_cmd
+
+
+class PackagesArtifact(Artifact):
+    name = "packages"
+
+    def status(self, *, group: str | None = None) -> dict[str, Any]:
+        ensure_fstools_importable(self.cfg)
+        from fstools.build_meta import evaluate_packages_status
+
+        return evaluate_packages_status(
+            str(self.cfg.packages_dir),
+            str(self.cfg.build_dir),
+            str(self.cfg.output_dir),
+            group=group,
+        )
+
+    def build(
+        self,
+        *,
+        pkg: str | None = None,
+        group: str | None = None,
+        dependents_of: str | None = None,
+        stale: bool = False,
+        keep_sandbox: bool = False,
+        verbose: bool = True,
+    ) -> None:
+        if pkg:
+            args = ["--pkg", pkg]
+        elif group:
+            args = ["--group", group]
+        elif dependents_of:
+            args = ["--dependents", dependents_of]
+        elif stale:
+            args = ["--stale"]
+        else:
+            raise ValueError("Specify pkg, group, dependents_of, or stale=True.")
+
+        straylight_bin = self.cfg.build_dir / "straylight"
+        cmd = ["sudo", "-E", str(straylight_bin), "pkg", "build", *args]
+        if keep_sandbox:
+            cmd.append("--keep-sandbox")
+
+        with build_lock(self.cfg.build_dir, "pkg"):
+            run_cmd(
+                cmd,
+                cwd=self.cfg.workspace_root,
+                env=self.cfg.straylight_env(),
+                verbose=verbose,
+            )
+
+    def clean_paths(self) -> list[Path]:
+        candidates = (
+            self.cfg.output_dir,
+            self.cfg.build_dir / "meta" / "packages-info.toml",
+        )
+        return [p for p in candidates if p.exists()]
+
+    def clean(self) -> None:
+        subprocess.run(["sudo", "rm", "-rf", str(self.cfg.output_dir)], check=False)
+        meta = self.cfg.build_dir / "meta" / "packages-info.toml"
+        if meta.exists():
+            meta.unlink()

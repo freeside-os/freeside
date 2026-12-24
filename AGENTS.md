@@ -53,11 +53,11 @@ freeside/                        # Local Workspace Root (git@github.com:freeside
 * **Modular Docs Hierarchy:** Keep documentation organized under `docs/`: `specifications/` (blueprints), `guides/` (workflows), `reference/` (schemas).
 
 ### 4.2 Local Compilation Commands
-1. **Check Workspace Freshness:** `fsdev status` (Shows host tools, packages, sandbox, and Live ISO freshness).
-2. **Build Host Tools:** `fsdev build tools` (or `fsdev build straylight`, `fsdev build fstools`, `fsdev build installer`).
-3. **Bootstrap Sandbox:** `fsdev build sandbox` (Rebuilds stale `base`/`builder` packages if needed and assembles `build/sandbox-root.tgz`).
-4. **Build Package:** `fsdev build --pkg <package-name>` (or `fsdev build --pkg-group <group>`).
-   *Reference:* See [Live Image Build Guide](docs/guides/live_image_build.md) and [fsdev Specification](docs/specifications/fsdev.md).
+1. **Check Workspace Freshness:** `rig status` (Shows host tools, packages, sandbox, and Live ISO freshness).
+2. **Build Host Tools:** `rig build tools` (or `rig build straylight`, `rig build fstools`, `rig build installer`).
+3. **Bootstrap Sandbox:** `rig build sandbox` (Rebuilds stale `base`/`builder` packages if needed and assembles `build/sandbox-root.tgz`).
+4. **Build Package:** `rig build --pkg <package-name>` (or `rig build --pkg-group <group>`).
+   *Reference:* See [Live Image Build Guide](docs/guides/live_image_build.md) and [rig Specification](docs/specifications/rig.md).
 
 ### 4.3 Package Recipe Standards & Wintermute Agent
 * **Use Wintermute for Package Maintenance:** Do not write or patch recipes manually from scratch. Use the `wintermute` packaging agent for `create`, `fix`, `import`, `upgrade`, `review`, and `security_audit`. See [Wintermute Guide](docs/guides/wintermute.md).

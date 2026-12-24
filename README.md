@@ -31,18 +31,18 @@ To bootstrap the developer workspace (create directories and clone the sub-repos
 ### Remote Bootstrapping (One-liner)
 You can bootstrap the workspace in any empty directory using `uvx`:
 ```bash
-uvx --from "git+https://github.com/freeside-os/freeside.git#subdirectory=fsdev" fsdev utils workspace init
+uvx --from "git+https://github.com/freeside-os/freeside.git#subdirectory=rig" rig utils workspace init
 ```
 
 ### Local Bootstrapping (Existing Clone)
-If you already cloned this repository, install `fsdev` on your `PATH` (or use `mise`) and run `fsdev utils workspace init`:
+If you already cloned this repository, install `rig` on your `PATH` (or use `mise`) and run `rig utils workspace init`:
 ```bash
-uv tool install --editable ./fsdev
-fsdev utils workspace init
+uv tool install --editable ./rig
+rig utils workspace init
 ```
 By default, the stage0/stage1 `bootstrap` repository is omitted. To include the `bootstrap` repository:
 ```bash
-fsdev utils workspace init --include-bootstrap
+rig utils workspace init --include-bootstrap
 ```
 
 ---
@@ -77,25 +77,25 @@ Freeside OS bootstrapping is a two-stage process:
 * **Stage 1: Pure Sandbox Recompilation & Assembly**
   To rebuild stale `base` and `builder` packages inside the isolated Freeside sandbox and assemble a pure environment:
   ```bash
-  fsdev build sandbox
+  rig build sandbox
   ```
   This assembles the compiled `base` and `builder` packages into the final, pure `build/sandbox-root.tgz`.
 
 ### 2. Build Host Developer Tools
 From the root of the monorepo, execute:
 ```bash
-fsdev build tools         # Or: fsdev build straylight
+rig build tools         # Or: rig build straylight
 ```
 This compiles the host tools (`straylight`, `fstools`, `installer`) into `build/` and syncs their package manifest checksums.
 
 ### 3. Running Package & Live ISO Builds
-Use `fsdev` to plan and build only stale targets:
+Use `rig` to plan and build only stale targets:
 ```bash
-fsdev status              # Inspect freshness across host tools, packages, sandbox, and Live ISO
-fsdev plan                # Preview minimal DAG rebuild plan
-fsdev build --pkg <name>  # Build a package inside systemd-nspawn (supports --keep-sandbox)
-fsdev build live-iso      # Build Live ISO
-fsdev run                 # Build stale artifacts and boot QEMU (--installed boots disk directly)
+rig status              # Inspect freshness across host tools, packages, sandbox, and Live ISO
+rig plan                # Preview minimal DAG rebuild plan
+rig build --pkg <name>  # Build a package inside systemd-nspawn (supports --keep-sandbox)
+rig build live-iso      # Build Live ISO
+rig run                 # Build stale artifacts and boot QEMU (--installed boots disk directly)
 ```
 
 ### 4. Output Artifacts
@@ -107,7 +107,7 @@ Once completed, the final package will be created in:
 ### 5. Cleaning the Workspace
 To purge transient host tool caches and intermediate build directories:
 ```bash
-fsdev clean               # tools (default) | sandbox | live | packages | all
+rig clean               # tools (default) | sandbox | live | packages | all
 ```
 
 ---
