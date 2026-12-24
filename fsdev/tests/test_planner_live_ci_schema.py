@@ -21,12 +21,15 @@ def _make_cfg(tmp_path: Path, extra_toml: str = "", disk: str = "build/disk.img"
 [repos.straylight]
 kind = "rust"
 binaries = ["straylight"]
+package_sync = {{ pkg = "straylight", mode = "source-tarball" }}
 
 [repos.fstools]
 kind = "python-pex"
+package_sync = {{ pkg = "fstools", mode = "binary" }}
 
 [repos.installer]
 kind = "python-pex"
+package_sync = {{ pkg = "freeside-installer", mode = "binary" }}
 
 [live]
 iso = "build/freeside-live.iso"
@@ -53,7 +56,11 @@ def test_build_plan_live_with_stale_host_and_sandbox(tmp_path: Path):
     }
     with (
         patch.object(ws, "evaluate_status", return_value=fake_status),
-        patch.object(ws, "_load_package_groups", return_value={}),
+        patch.object(
+            ws,
+            "_load_package_groups",
+            return_value={"straylight": "system", "freeside-installer": "live-image"},
+        ),
     ):
         explicit_steps = ws.plan("live-iso", explicit=True)
         implicit_steps = ws.plan("live-iso", explicit=False)
@@ -65,6 +72,37 @@ def test_build_plan_live_with_stale_host_and_sandbox(tmp_path: Path):
         ("live_iso", "build/freeside-live.iso", False),
     ]
     assert implicit_steps[-1].requires_confirm is True
+
+
+def test_build_plan_live_with_stale_straylight_plans_system_group(tmp_path: Path):
+    cfg = _make_cfg(tmp_path)
+    ws = Workspace(cfg)
+    fake_status = {
+        "host_tools": {
+            "straylight": {"state": "STALE", "reasons": ["source files modified"]},
+            "fstools": {"state": "UP-TO-DATE", "reasons": []},
+            "installer": {"state": "UP-TO-DATE", "reasons": []},
+        },
+        "packages": {"fresh": ["straylight"], "stale": [], "missing": []},
+        "sandbox": {"state": "UP-TO-DATE", "reasons": []},
+        "live": {"state": "UP-TO-DATE", "reasons": [], "stale_inputs": [], "missing_inputs": []},
+    }
+    with (
+        patch.object(ws, "evaluate_status", return_value=fake_status),
+        patch.object(
+            ws,
+            "_load_package_groups",
+            return_value={"straylight": "system", "freeside-installer": "live-image"},
+        ),
+    ):
+        steps = ws.plan("live-iso", explicit=True)
+
+    assert [(s.kind, s.target, s.requires_confirm) for s in steps] == [
+        ("host_tool", "straylight", False),
+        ("package_group", "system", True),
+        ("live_iso", "build/freeside-live.iso", False),
+    ]
+    assert "straylight" in steps[1].reason
 
 
 def test_confirm_and_execute_non_interactive_refuses_heavy(tmp_path: Path):
@@ -304,7 +342,11 @@ def test_rust_build_does_not_run_cargo_test(tmp_path: Path):
     (repo_dir / "target" / "release").mkdir(parents=True)
     (repo_dir / "target" / "release" / "straylight").write_text("bin", encoding="utf-8")
 
-    proj = RustProject(cfg, cfg.repos["straylight"], repo_dir)
+    proj = RustProject(
+        cfg,
+        RepoConfig(name="straylight", kind="rust", path="straylight", repo="straylight", binaries=("straylight",)),
+        repo_dir,
+    )
     calls: list[list[str]] = []
 
     def fake_run_cmd(cmd, **kwargs):

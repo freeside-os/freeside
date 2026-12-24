@@ -150,6 +150,13 @@ class Workspace:
     ) -> list[str]:
         return sorted(p for p in stale_pkg_names if pkg_groups.get(p) == group)
 
+    def _synced_packages_for_host_tools(self, host_tools: set[str]) -> set[str]:
+        return {
+            rc.package_sync.pkg
+            for name in host_tools
+            if (rc := self.cfg.repos.get(name)) is not None and rc.package_sync is not None
+        }
+
     def _sandbox_step_if_stale(
         self, sandbox_status: dict[str, Any], host_rebuilt: set[str]
     ) -> PlanStep | None:
@@ -257,33 +264,50 @@ class Workspace:
         host_steps = self._stale_host_steps(host_status, self._LIVE_HOST_TOOLS)
         steps.extend(host_steps)
         host_rebuilt = {s.target for s in host_steps}
+        synced_pkgs = self._synced_packages_for_host_tools(host_rebuilt)
+        stale_pkg_names = stale_pkg_names | synced_pkgs
         live_inputs_bad = bool(live_status.get("stale_inputs") or live_status.get("missing_inputs"))
-        live_needs_pkg_build = live_inputs_bad or bool(host_rebuilt)
+        live_needs_pkg_build = live_inputs_bad or bool(synced_pkgs)
 
         if live_needs_pkg_build:
             sb_step = self._sandbox_step_if_stale(sandbox_status, host_rebuilt)
             if sb_step is not None:
                 steps.append(sb_step)
 
-        if live_needs_pkg_build:
+            live_groups = list(dict.fromkeys((*self.cfg.live.groups, "live-image")))
             planned_groups: list[str] = []
-            for grp in self.cfg.live.groups:
-                if self._bad_packages_in_group(stale_pkg_names, pkg_groups, grp):
+            for grp in live_groups:
+                bad = self._bad_packages_in_group(stale_pkg_names, pkg_groups, grp)
+                if bad:
                     planned_groups.append(grp)
                     steps.append(
                         PlanStep(
                             kind="package_group",
                             target=grp,
-                            reason=f"stale/missing package(s) in live group '{grp}'",
+                            reason=f"{len(bad)} stale/missing package(s) in '{grp}': {', '.join(bad[:5])}",
                             requires_confirm=True,
                         )
                     )
-            if "live-image" not in planned_groups:
+
+            extra_synced = [
+                p for p in sorted(synced_pkgs) if pkg_groups.get(p, "") not in live_groups
+            ]
+            for p in extra_synced:
+                steps.append(
+                    PlanStep(
+                        kind="package",
+                        target=p,
+                        reason="invalidated by host-tool rebuild",
+                        requires_confirm=True,
+                    )
+                )
+
+            if live_inputs_bad and not planned_groups and not extra_synced:
                 steps.append(
                     PlanStep(
                         kind="package_group",
                         target="live-image",
-                        reason="live-image / host-tool package inputs stale or missing",
+                        reason="live-image inputs stale or missing",
                         requires_confirm=True,
                     )
                 )
