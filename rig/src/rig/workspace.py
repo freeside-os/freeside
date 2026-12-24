@@ -157,6 +157,33 @@ class Workspace:
             if (rc := self.cfg.repos.get(name)) is not None and rc.package_sync is not None
         }
 
+    def _sandbox_input_group_steps(
+        self,
+        stale_pkg_names: set[str],
+        pkg_groups: dict[str, str],
+        *,
+        exclude_groups: set[str] | None = None,
+    ) -> tuple[list[PlanStep], set[str]]:
+        excluded = exclude_groups or set()
+        group_steps: list[PlanStep] = []
+        added_groups: set[str] = set()
+        for grp in ("base", "builder"):
+            if grp in excluded:
+                continue
+            bad = self._bad_packages_in_group(stale_pkg_names, pkg_groups, grp)
+            if bad:
+                added_groups.add(grp)
+                preview = ", ".join(bad[:5]) + (f", +{len(bad) - 5} more" if len(bad) > 5 else "")
+                group_steps.append(
+                    PlanStep(
+                        kind="package_group",
+                        target=grp,
+                        reason=f"{len(bad)} stale/missing package(s) in '{grp}': {preview}",
+                        requires_confirm=True,
+                    )
+                )
+        return group_steps, added_groups
+
     def _sandbox_step_if_stale(
         self,
         sandbox_status: dict[str, Any],
@@ -252,32 +279,77 @@ class Workspace:
             host_steps = self._stale_host_steps(host_status, self._PKG_HOST_TOOLS)
             steps.extend(host_steps)
             synced_pkgs = self._synced_packages_for_host_tools({s.target for s in host_steps})
+            stale_pkg_names = stale_pkg_names | synced_pkgs
             sb_step = self._sandbox_step_if_stale(sandbox_status, synced_pkgs, pkg_groups)
+
+            if kind == "stale":
+                if stale_pkg_names:
+                    stale_sorted = sorted(stale_pkg_names)
+                    target_label = ", ".join(stale_sorted[:3])
+                    if len(stale_sorted) > 3:
+                        target_label += f" (+{len(stale_sorted) - 3} more)"
+                    pkg_step = PlanStep(
+                        kind="packages",
+                        target=target_label,
+                        reason=f"{len(stale_sorted)} stale/missing package(s)",
+                        requires_confirm=not explicit,
+                    )
+                    if sandbox_status["state"] == "MISSING":
+                        sb_inputs, _ = self._sandbox_input_group_steps(stale_pkg_names, pkg_groups)
+                        steps.extend(sb_inputs)
+                        if sb_step is not None:
+                            steps.append(sb_step)
+                        steps.append(pkg_step)
+                    else:
+                        steps.append(pkg_step)
+                        if sb_step is not None:
+                            steps.append(sb_step)
+                elif sb_step is not None:
+                    steps.append(sb_step)
+                return steps
+
+            if kind == "group" and val in ("base", "builder"):
+                if sandbox_status["state"] == "MISSING" and sb_step is not None:
+                    steps.append(sb_step)
+                steps.append(
+                    PlanStep(
+                        kind="package_group",
+                        target=val,
+                        reason="requested group build",
+                        requires_confirm=not explicit,
+                    )
+                )
+                return steps
+
             if sb_step is not None:
+                sb_inputs, _ = self._sandbox_input_group_steps(stale_pkg_names, pkg_groups)
+                steps.extend(sb_inputs)
                 steps.append(sb_step)
+
             if kind == "pkg":
-                steps.append(PlanStep(kind="package", target=val, reason="requested package build", requires_confirm=not explicit))
+                steps.append(
+                    PlanStep(
+                        kind="package",
+                        target=val,
+                        reason="requested package build",
+                        requires_confirm=not explicit,
+                    )
+                )
             elif kind == "group":
-                steps.append(PlanStep(kind="package_group", target=val, reason="requested group build", requires_confirm=not explicit))
+                steps.append(
+                    PlanStep(
+                        kind="package_group",
+                        target=val,
+                        reason="requested group build",
+                        requires_confirm=not explicit,
+                    )
+                )
             elif kind == "dependents":
                 steps.append(
                     PlanStep(
                         kind="dependents",
                         target=val,
                         reason=f"reverse dependents of '{val}'",
-                        requires_confirm=not explicit,
-                    )
-                )
-            elif stale_pkg_names:
-                stale_sorted = sorted(stale_pkg_names)
-                target_label = ", ".join(stale_sorted[:3])
-                if len(stale_sorted) > 3:
-                    target_label += f" (+{len(stale_sorted) - 3} more)"
-                steps.append(
-                    PlanStep(
-                        kind="packages",
-                        target=target_label,
-                        reason=f"{len(stale_sorted)} stale/missing package(s)",
                         requires_confirm=not explicit,
                     )
                 )
@@ -293,13 +365,18 @@ class Workspace:
         live_needs_pkg_build = live_inputs_bad or bool(synced_pkgs)
 
         if live_needs_pkg_build:
+            planned_groups: list[str] = []
             sb_step = self._sandbox_step_if_stale(sandbox_status, synced_pkgs, pkg_groups)
             if sb_step is not None:
+                sb_inputs, sb_added = self._sandbox_input_group_steps(stale_pkg_names, pkg_groups)
+                steps.extend(sb_inputs)
+                planned_groups.extend(sorted(sb_added))
                 steps.append(sb_step)
 
             live_groups = list(dict.fromkeys((*self.cfg.live.groups, "live-image")))
-            planned_groups: list[str] = []
             for grp in live_groups:
+                if grp in planned_groups:
+                    continue
                 bad = self._bad_packages_in_group(stale_pkg_names, pkg_groups, grp)
                 if bad:
                     planned_groups.append(grp)

@@ -179,6 +179,84 @@ def test_build_plan_stale_and_dependents_clean_step_kinds(tmp_path: Path):
     assert "--dependents" not in dep_steps[0].target
 
 
+def test_build_plan_stale_runs_packages_before_stale_sandbox(tmp_path: Path):
+    cfg = _make_cfg(tmp_path)
+    ws = Workspace(cfg)
+    fake_status = {
+        "host_tools": {
+            "straylight": {"state": "UP-TO-DATE", "reasons": []},
+            "fstools": {"state": "UP-TO-DATE", "reasons": []},
+            "installer": {"state": "UP-TO-DATE", "reasons": []},
+        },
+        "packages": {"fresh": [], "stale": [("musl", "changed"), ("jq", "changed")], "missing": []},
+        "sandbox": {"state": "STALE", "reasons": ["1 input package(s) stale"]},
+        "live": {"state": "UP-TO-DATE", "reasons": [], "stale_inputs": [], "missing_inputs": []},
+    }
+    with (
+        patch.object(ws, "evaluate_status", return_value=fake_status),
+        patch.object(ws, "_load_package_groups", return_value={"musl": "base", "jq": "server"}),
+    ):
+        steps = ws.plan("stale", explicit=True)
+
+    assert [(s.kind, s.target, s.requires_confirm) for s in steps] == [
+        ("packages", "jq, musl", False),
+        ("sandbox", "sandbox-root.tgz", True),
+    ]
+
+
+def test_build_plan_pkg_rebuilds_stale_base_before_sandbox(tmp_path: Path):
+    cfg = _make_cfg(tmp_path)
+    ws = Workspace(cfg)
+    fake_status = {
+        "host_tools": {
+            "straylight": {"state": "UP-TO-DATE", "reasons": []},
+            "fstools": {"state": "UP-TO-DATE", "reasons": []},
+            "installer": {"state": "UP-TO-DATE", "reasons": []},
+        },
+        "packages": {"fresh": [], "stale": [("musl", "changed")], "missing": []},
+        "sandbox": {"state": "STALE", "reasons": ["1 input package(s) stale"]},
+        "live": {"state": "UP-TO-DATE", "reasons": [], "stale_inputs": [], "missing_inputs": []},
+    }
+    with (
+        patch.object(ws, "evaluate_status", return_value=fake_status),
+        patch.object(ws, "_load_package_groups", return_value={"musl": "base", "jq": "server"}),
+    ):
+        steps = ws.plan(pkg="jq", explicit=True)
+
+    assert [(s.kind, s.target, s.requires_confirm) for s in steps] == [
+        ("package_group", "base", True),
+        ("sandbox", "sandbox-root.tgz", True),
+        ("package", "jq", False),
+    ]
+
+
+def test_build_plan_live_rebuilds_stale_base_before_sandbox_without_duplicating_base(tmp_path: Path):
+    cfg = _make_cfg(tmp_path)
+    ws = Workspace(cfg)
+    fake_status = {
+        "host_tools": {
+            "straylight": {"state": "UP-TO-DATE", "reasons": []},
+            "fstools": {"state": "UP-TO-DATE", "reasons": []},
+            "installer": {"state": "UP-TO-DATE", "reasons": []},
+        },
+        "packages": {"fresh": [], "stale": [("musl", "changed"), ("systemd", "changed")], "missing": []},
+        "sandbox": {"state": "STALE", "reasons": ["1 input package(s) stale"]},
+        "live": {"state": "STALE", "reasons": ["inputs stale"], "stale_inputs": ["musl"], "missing_inputs": []},
+    }
+    with (
+        patch.object(ws, "evaluate_status", return_value=fake_status),
+        patch.object(ws, "_load_package_groups", return_value={"musl": "base", "systemd": "system"}),
+    ):
+        steps = ws.plan("live-iso", explicit=True)
+
+    assert [(s.kind, s.target, s.requires_confirm) for s in steps] == [
+        ("package_group", "base", True),
+        ("sandbox", "sandbox-root.tgz", True),
+        ("package_group", "system", True),
+        ("live_iso", "build/freeside-live.iso", False),
+    ]
+
+
 def test_confirm_and_execute_non_interactive_refuses_heavy(tmp_path: Path):
     cfg = _make_cfg(tmp_path)
     ws = Workspace(cfg)
