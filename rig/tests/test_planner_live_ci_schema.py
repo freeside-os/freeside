@@ -538,3 +538,67 @@ def test_rust_build_does_not_run_cargo_test(tmp_path: Path):
         proj.build()
 
     assert calls == [["cargo", "build", "--release", "--bins"]]
+
+
+def test_build_plan_live_propagates_host_tool_sync_to_reverse_dependents(tmp_path: Path):
+    cfg = _make_cfg(tmp_path)
+    ws = Workspace(cfg)
+    fake_status = {
+        "host_tools": {
+            "straylight": {"state": "STALE", "reasons": ["source changed"]},
+            "fstools": {"state": "UP-TO-DATE", "reasons": []},
+            "installer": {"state": "UP-TO-DATE", "reasons": []},
+        },
+        "packages": {"fresh": ["straylight", "freeside-installer"], "stale": [], "missing": []},
+        "sandbox": {"state": "UP-TO-DATE", "reasons": []},
+        "live": {"state": "UP-TO-DATE", "reasons": [], "stale_inputs": [], "missing_inputs": []},
+    }
+    with (
+        patch.object(ws, "evaluate_status", return_value=fake_status),
+        patch.object(
+            ws,
+            "_load_package_groups",
+            return_value={"straylight": "system", "freeside-installer": "live-image"},
+        ),
+        patch.object(
+            ws,
+            "_expand_reverse_dependents",
+            side_effect=lambda pkgs: pkgs | ({"freeside-installer"} if "straylight" in pkgs else set()),
+        ),
+    ):
+        steps = ws.plan("live-iso", explicit=True)
+
+    assert [(s.kind, s.target, s.requires_confirm) for s in steps] == [
+        ("host_tool", "straylight", False),
+        ("package_group", "system", True),
+        ("package_group", "live-image", True),
+        ("live_iso", "build/freeside-live.iso", False),
+    ]
+
+
+def test_expand_reverse_dependents_collects_transitive_runtime_and_build_deps(tmp_path: Path):
+    real_fstools_src = Path(__file__).resolve().parents[2] / "fstools" / "src"
+    pkgs_dir = tmp_path / "packages"
+    for name, rdeps, bdeps, group in [
+        ("fstools", [], [], "system"),
+        ("straylight", ["fstools"], [], "system"),
+        ("freeside-installer", [], ["straylight"], "live-image"),
+        ("unrelated", [], [], "system"),
+    ]:
+        pdir = pkgs_dir / name
+        pdir.mkdir(parents=True)
+        (pdir / "package.manifest").write_text(
+            f'[package]\nname = "{name}"\nversion = "1.0.0"\ndescription = "x"\n'
+            f"dependencies = {rdeps!r}\ngroup = \"{group}\"\n\n[build]\ndependencies = {bdeps!r}\n",
+            encoding="utf-8",
+        )
+
+    (tmp_path / "fstools").symlink_to(real_fstools_src.parent)
+    cfg = _make_cfg(tmp_path)
+    ws = Workspace(cfg)
+    assert ws._expand_reverse_dependents({"fstools"}) == {
+        "fstools",
+        "straylight",
+        "freeside-installer",
+    }
+    assert ws._expand_reverse_dependents(set()) == set()

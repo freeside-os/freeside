@@ -157,6 +157,31 @@ class Workspace:
             if (rc := self.cfg.repos.get(name)) is not None and rc.package_sync is not None
         }
 
+    def _expand_reverse_dependents(self, pkg_names: set[str]) -> set[str]:
+        if not pkg_names or not self.cfg.packages_dir.is_dir():
+            return set(pkg_names)
+        from rig.artifacts.base import ensure_fstools_importable
+
+        ensure_fstools_importable(self.cfg)
+        from fstools.pkg import load_all_manifests
+
+        manifests = load_all_manifests(str(self.cfg.packages_dir))
+        reverse_adj: dict[str, set[str]] = {name: set() for name in manifests}
+        for name, m in manifests.items():
+            for dep in (*m.package.dependencies, *m.build.dependencies):
+                if dep in reverse_adj and dep != name:
+                    reverse_adj[dep].add(name)
+
+        expanded = set(pkg_names)
+        queue = list(pkg_names)
+        while queue:
+            curr = queue.pop()
+            for rdep in reverse_adj.get(curr, ()):
+                if rdep not in expanded:
+                    expanded.add(rdep)
+                    queue.append(rdep)
+        return expanded
+
     def _sandbox_input_group_steps(
         self,
         stale_pkg_names: set[str],
@@ -248,8 +273,8 @@ class Workspace:
         if kind == "sandbox":
             host_steps = self._stale_host_steps(host_status, self._SANDBOX_HOST_TOOLS)
             steps.extend(host_steps)
-            stale_pkg_names = stale_pkg_names | self._synced_packages_for_host_tools(
-                {s.target for s in host_steps}
+            stale_pkg_names = stale_pkg_names | self._expand_reverse_dependents(
+                self._synced_packages_for_host_tools({s.target for s in host_steps})
             )
 
             for grp in ("base", "builder"):
@@ -278,7 +303,9 @@ class Workspace:
         if kind in ("pkg", "group", "dependents", "stale"):
             host_steps = self._stale_host_steps(host_status, self._PKG_HOST_TOOLS)
             steps.extend(host_steps)
-            synced_pkgs = self._synced_packages_for_host_tools({s.target for s in host_steps})
+            synced_pkgs = self._expand_reverse_dependents(
+                self._synced_packages_for_host_tools({s.target for s in host_steps})
+            )
             stale_pkg_names = stale_pkg_names | synced_pkgs
             sb_step = self._sandbox_step_if_stale(sandbox_status, synced_pkgs, pkg_groups)
 
@@ -359,7 +386,9 @@ class Workspace:
         host_steps = self._stale_host_steps(host_status, self._LIVE_HOST_TOOLS)
         steps.extend(host_steps)
         host_rebuilt = {s.target for s in host_steps}
-        synced_pkgs = self._synced_packages_for_host_tools(host_rebuilt)
+        synced_pkgs = self._expand_reverse_dependents(
+            self._synced_packages_for_host_tools(host_rebuilt)
+        )
         stale_pkg_names = stale_pkg_names | synced_pkgs
         live_groups = list(dict.fromkeys((*self.cfg.live.groups, "live-image")))
         has_bad_live_pkgs = any(
@@ -383,11 +412,14 @@ class Workspace:
                 bad = self._bad_packages_in_group(stale_pkg_names, pkg_groups, grp)
                 if bad:
                     planned_groups.append(grp)
+                    preview = ", ".join(bad[:5]) + (
+                        f", +{len(bad) - 5} more" if len(bad) > 5 else ""
+                    )
                     steps.append(
                         PlanStep(
                             kind="package_group",
                             target=grp,
-                            reason=f"{len(bad)} stale/missing package(s) in '{grp}': {', '.join(bad[:5])}",
+                            reason=f"{len(bad)} stale/missing package(s) in '{grp}': {preview}",
                             requires_confirm=True,
                         )
                     )
