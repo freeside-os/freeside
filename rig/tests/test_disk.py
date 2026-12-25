@@ -52,6 +52,11 @@ disk = "build/disk.img"
     ):
         update_uki(cfg)
 
+    mmd_calls = [c for c in calls if c[0] == "mmd"]
+    assert len(mmd_calls) == 1
+    assert mmd_calls[0][:4] == ["mmd", "-D", "s", "-i"]
+    assert mmd_calls[0][-1] == "::/EFI/freeside"
+
     mcopy_calls = [c for c in calls if c[0] == "mcopy"]
     assert len(mcopy_calls) == 1
     assert mcopy_calls[0][:4] == ["mcopy", "-D", "o", "-i"]

@@ -148,10 +148,16 @@ def update_uki(
         size_mib = efi_file.stat().st_size / (1024 * 1024)
         env = {**os.environ, "MTOOLS_SKIP_CHECK": "1"}
         img_spec = f"{disk_path}@@{offset}"
-        subprocess.run(["mmd", "-i", img_spec, "::/EFI/freeside"], env=env, stderr=subprocess.DEVNULL)
+        subprocess.run(
+            ["mmd", "-D", "s", "-i", img_spec, "::/EFI/freeside"],
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
         subprocess.run(
             ["mcopy", "-D", "o", "-i", img_spec, str(efi_file), f"::/EFI/freeside/{uki_name}"],
             env=env,
+            stdin=subprocess.DEVNULL,
             check=True,
         )
     click.echo(f"=== [disk] Updated ::/EFI/freeside/{uki_name} ({size_mib:.1f} MiB) in {disk_path} ===")
