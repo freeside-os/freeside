@@ -1,6 +1,6 @@
 # Freeside OS Workspace
 
-Freeside is a next-generation, independent Linux distribution engineered for resilience, absolute predictability, and zero-maintenance overhead. It utilizes a declarative, stateless core, a modern systemd stack, and isolated compiler sandboxes to prevent dynamic host library contamination.
+Freeside is an independent, LFS-based Linux distribution engineered for resilience, atomic updates, and reproducible builds. It combines read-only Btrfs rootfs generations, a persistent `@var` subvolume with `/etc` OverlayFS, a modern `systemd` stack, and isolated `systemd-nspawn` `musl` sandboxes to prevent host library leakage.
 
 ---
 
@@ -8,18 +8,15 @@ Freeside is a next-generation, independent Linux distribution engineered for res
 
 ```text
 freeside/ (Workspace Root)
-├── bootstrap/                   # Stage 0 bootstrap engine (optional)
-│   ├── justfile                 # Local build/clean targets
-│   ├── Stage0.sh                # Host-driven environment download & assembly
-│   ├── sources.txt              # Registry of pre-compiled musl assets
-│   ├── packages.sh              # Central list of packages (Stage 0 APKs)
-│   └── patches/                 # Architecture or musl-specific patches
-├── docs/                        # Project technical specifications & designs
+├── .github/                     # Organization profile and reusable CI workflows
+├── docs/                        # Project technical specifications, guides, and FLIPs
 ├── fstools/                     # Developer & builder CLI (pkg, initrd, image, sandbox)
 ├── installer/                   # Declarative interactive TUI installer (Python/Textual)
 ├── packages/                    # User-space package manifests & recipes
+├── rig/                         # Workspace DAG build/dev conductor and QEMU runner
 ├── straylight/                  # Custom package manager CLI and state daemon (Rust)
-└── wintermute/                  # Autonomous agentic development & packaging harness
+├── wintermute/                  # Autonomous agentic development & packaging harness
+└── bootstrap/                   # Stage 0 bootstrap engine (optional)
 ```
 
 ---
