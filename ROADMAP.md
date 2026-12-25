@@ -1,102 +1,101 @@
 # Freeside OS — Public Launch Roadmap (Dec 2026 – Jan 2027)
 
 **Target Window:** Dec 12 – Jan 3 (3 weeks PTO, ~2–4 hrs/day ≈ 50–80 hrs)  
+**Current Status (Dec 24):** Pre-PTO & Milestone 1 core engineering complete (and exceeded). **10 days remaining** for SSD dogfooding, docs polish, `freeside-os.github.io` landing page, and launch.
+
 **Launch Goal:** Ready to share Freeside publicly (internal `#linux` dry-run first, then HackerNews) with:
 1. Self-hosting Freeside development running from an external SSD installation (bootable bare-metal and via KVM+QEMU).
-2. Working end-to-end two-stage installation (`Stage 1` Live ISO → `Stage 2` `straylight sync` hydration).
+2. Working end-to-end installation (`Stage 1` Live ISO with network carryover → `straylight sync` profile hydration).
 3. Up-to-date, reviewed, and complete documentation (`docs/`).
-4. Live public website at `https://freeside-os.github.io`.
+4. Live public website at `https://freeside-os.github.io` showcasing Freeside's architecture and components.
 
 ---
 
-## Key Architectural Decisions
+## Key Architectural Decisions (Updated)
 
-* **Networking Stack:** `NetworkManager` (`wifi.backend=iwd`) + `iwd` + `systemd-resolved` + `systemd-timesyncd` (aligned with the Arch Wiki NetworkManager setup for future Desktop integration). Keep `systemd-networkd` disabled (or scoped strictly to virtual/container links) to avoid DHCP/routing conflicts on physical NICs.
-* **SSH:** `openssh` (minimal extra deps on top of `openssl` + `zlib` in `base`, full `~/.ssh/config`, Ed25519, and `git` compatibility).
-* **Stage 2 Installer Lifecycle (`freeside-post-install.service`):**
-  * Package `freeside-installer` in the `live-image` package group.
-  * Bundle `freeside-post-install.service` enabled via `/usr/lib/systemd/system/multi-user.target.wants/freeside-post-install.service` (not `/etc/systemd/system/`).
-  * Stage 1 installs `freeside-installer` onto the newly provisioned target root.
-  * Stage 2 runs `freeside-install post-install` → `straylight sync --profile <profile>`. Because `freeside-installer` is not part of the target profile, `straylight sync` omits it from the next `@usr_<hash>` generation—cleanly removing both the package and unit symlink on reboot with zero leftover state in `/var/lib/freeside/mutable-etc` (no `systemctl disable` needed).
-* **Package Distribution MVP:** Serve `channel.toml`, `trees/<tree_hash>.toml`, and compiled `.tar.gz` packages (+ SHA256 verification) over HTTP(S), running `straylight sync` directly as root. Defer `casync` chunking and the socket-activated `straylightd` daemon until post-launch unless ahead of schedule.
+* **Networking Stack (Launch):** `systemd-networkd` + `iwd` + `systemd-resolved` + `systemd-timesyncd`, configured interactively in Stage 1 via `freeside-install network` and carried over to the installed system. (`NetworkManager` deferred to the post-launch `desktop` profile.)
+* **SSH:** `openssh` (10.6p2 in `system` group, `sshd` disabled by default; full `~/.ssh/config`, Ed25519, and `git` compatibility).
+* **Installer & Hydration Flow:** Stage 1 handles network setup + config carryover, installs `freeside-installer` in the Live ISO, and seeds Gen 0 `state.toml` (with branch/profile). On first login after `systemd-firstboot`, the user runs `straylight sync` to hydrate their target profile into a new `@rootfs_*` Btrfs generation.
+* **Package Management & Distribution:** Full socket-activated `straylightd` Varlink daemon (`/run/straylightd.sock`), Polkit + `SO_PEERCRED` auth, 3-way Merkle tree sync over HTTP(S), Btrfs `@rootfs_*` generation management, WAL crash recovery (`straylight-recover.service`), `straylight-registry` + multi-repo publishing + Ed25519 attestation (`FLIP-0003`). `casync` chunking remains deferred to post-launch.
+* **Dev Tooling on SSD:** [.mise.toml](.mise.toml) manages `python`, `uv`, and `just` (and auto-syncs `rig` and `wintermute` venvs).
 
 ---
 
 ## Pre-PTO Prep (Dec 5 – Dec 11) — Complete ✅
-
-**Goal:** Clean, verified base-system boot into a working login shell before PTO starts.
 
 - [x] Verify base-system login fixes (`util-linux` login binary, `pambase` `/etc/pam.d/login`, `systemd` `-Dpam=enabled`).
 - [x] Confirm clean Stage 1 install → LUKS unlock → boot → local shell login in QEMU.
 
 ---
 
-## Milestone 1: Networking, Stage 2 & `straylight sync` MVP (Week 1: Dec 12 – Dec 18, ~18–24 hrs)
+## Milestone 1: Networking, Stage 1/2 & `straylight` Sync — Complete ✅ (Dec 12 – Dec 24)
 
-**Goal:** Full Stage 1 → Stage 2 → atomic Btrfs generation swap working end-to-end in QEMU.
+**Goal:** End-to-end installation, networking, profiles, and transactional Btrfs package sync.
 
 ### Networking & Core Dev Packages
-- [ ] Package `NetworkManager` (via `wintermute`) configured with `wifi.backend=iwd` + `systemd-resolved`, and enable `systemd-timesyncd`. *(Time-box: if NM hits musl snags, fall back temporarily to `systemd-networkd` + `iwd` to keep momentum and revisit NM once `sync` works.)*
-- [ ] Package `openssh` (via `wintermute`).
-- [ ] Check remaining self-hosting tools (`uv` / Python venv tooling, `run0` vs `sudo` for `straylight build`).
+- [x] Configure `systemd-networkd` + `systemd-resolved` + `systemd-timesyncd` + `iwd` (`freeside-units` + `freeside-install network`). *(Deferred `NetworkManager` to post-launch `desktop` profile.)*
+- [x] Package `openssh` (10.6p2) in `packages/openssh/`.
+- [x] Wire Polkit `wheel` rule (`10-straylight.rules`), IPv4 wait-online, and `linux-modules` in `system`.
 
-### `freeside-installer` Package & Stage 2 Wiring
-- [ ] Create `packages/freeside-installer/` in the `live-image` group, shipping `freeside-install` and `freeside-post-install.service` (enabled in `/usr/lib/systemd/system/multi-user.target.wants/`).
-- [ ] Update [installer/src/freeside_installer/services/hydration.py](installer/src/freeside_installer/services/hydration.py) and [installer/src/freeside_installer/usecases/hydrate.py](installer/src/freeside_installer/usecases/hydrate.py) to remove the `systemctl disable` step (unit is removed by `straylight sync`).
-- [ ] Update Stage 1 ([bootstrap.py](installer/src/freeside_installer/usecases/bootstrap.py)) to install `freeside-installer` onto the target root and seed initial `/etc/freeside/packages.toml` + `/etc/freeside/tree.toml`.
+### Installer & Gen 0 Seeding
+- [x] Package `freeside-installer` in `packages/freeside-installer/`.
+- [x] Move network setup and config carryover into Stage 1 (`freeside-install network`) and remove `freeside-post-install.service`.
+- [x] Seed Gen 0 `state.toml` with branch/profile for `@rootfs_gen0` → `straylight sync`.
 
-### Profiles, Minimal Repo Generator & `straylight sync`
-- [ ] Create `system/profiles.toml` with inheritance: `core` → `server` → `dev` (where `dev` includes `builder` + `server` + `openssh`).
-- [ ] Build a lightweight release metadata generator (in `fstools` or `straylight`) that emits `channel.toml` and `trees/<tree_hash>.toml` referencing `.tar.gz` artifacts + SHA256 hashes, served over HTTP (local dev server or bucket).
-- [ ] Implement `straylight sync [--profile <name>]` in `straylight`:
-  1. Fetch `trees/<tree_hash>.toml` and compute package delta against `/etc/freeside/tree.toml`.
-  2. CoW-snapshot active `/usr` → `/usr.next` and set `ro = false`.
-  3. Download missing/updated `.tar.gz` packages and apply them via the differential copy + hook engine in [straylight/src/install.rs](straylight/src/install.rs); remove files belonging to dropped packages (e.g. `freeside-installer`).
-  4. Align `/usr.next/share/freeside/etc`.
-  5. Write read-only (`0444`) `/var/lib/freeside/mutable-etc/freeside/tree.toml`.
-  6. Set `/usr.next` `ro = true`, rename to `@usr_<tree_hash>`, run `btrfs subvolume set-default`, and update UKI if kernel changed.
-  7. Clean up `/usr.next` on any error without mutating the default subvolume.
-- [ ] End-to-end QEMU test: Live ISO → Stage 1 → Reboot → `systemd-firstboot` → `freeside-post-install.service` → `straylight sync --profile dev` → Reboot → verify `freeside-post-install.service` is gone and new generation is active.
-
-**Exit Criteria:** A fresh QEMU install automatically hydrates into the `dev` profile via `straylight sync` and boots cleanly into the new Btrfs generation.
+### Profiles, Registry & `straylight` / `straylightd`
+- [x] Create [system/profiles.toml](system/profiles.toml) (`core` → `server` → `dev`).
+- [x] Build signed repo generator, `straylight-registry`, multi-repo publishing, and Ed25519 attestation/upload (`FLIP-0003`).
+- [x] Implement `straylightd` Varlink daemon, 3-way Merkle `straylight sync`, Btrfs `@rootfs_*` snapshot/swap/prune, WAL crash recovery, and `status`/`add`/`remove`/`install`/`uninstall`.
+- [x] Build `rig` unified workspace dev CLI + MCP server and roll out CI across sub-repos.
 
 ---
 
-## Milestone 2: Real SSD Install & Self-Hosting Dogfooding (Week 2: Dec 19 – Dec 25, ~18–24 hrs)
+## Milestone 2: End-to-End Verify, Real SSD Install & Self-Hosting (Dec 24 – Dec 29)
 
-**Goal:** Daily-drive Freeside development from an external SSD installation (both bare-metal and KVM+QEMU).
+**Goal:** Daily-drive Freeside development from an external SSD installation (both bare-metal and KVM+QEMU). *(Feature freeze on `straylight`, `rig`, and `wintermute` — fix only dogfooding blockers.)*
 
-- [ ] Install Freeside onto the external SSD enclosure using the Live ISO (Stage 1) and hydrate the `dev` profile via Stage 2.
-- [ ] Verify bare-metal UEFI boot (LUKS unlock + TPM2 if applicable + NetworkManager/Wi-Fi + SSH) and KVM+QEMU passthrough boot of the same SSD.
+### End-to-End Verification & SSD Install (Dec 24 – Dec 26)
+- [ ] Run full end-to-end QEMU test: Live ISO → `freeside-install` → Reboot → `systemd-firstboot` → `straylight sync` (against `straylight-registry`, `dev` profile) → Reboot into hydrated `@rootfs_*` generation.
+- [ ] Install Freeside onto the external SSD enclosure using the Live ISO and hydrate the `dev` profile via `straylight sync`.
+- [ ] Verify both **KVM+QEMU** passthrough boot and **bare-metal UEFI boot** (LUKS unlock + TPM2 if applicable + Ethernet/Wi-Fi + `openssh`).
+
+### Self-Hosting Dogfooding (Dec 27 – Dec 29)
+- [ ] Install `mise` (musl binary) on the SSD and verify `mise install` (`uv`, `python`, `just`) + `rig` / `wintermute` venvs work cleanly on musl.
 - [ ] Clone the `freeside` workspace on the running SSD installation.
 - [ ] Run real dev workflows inside Freeside:
-  - [ ] `just straylight::build`
-  - [ ] `straylight build --pkg <package>` inside `systemd-nspawn`
+  - [ ] `rig status` and `rig build straylight`
+  - [ ] `straylight pkg build` inside `systemd-nspawn`
   - [ ] `git commit --no-gpg-sign` and `git push` over SSH (`openssh`)
   - [ ] Perform a live `straylight sync` update + verify Btrfs generation rollback works cleanly.
-- [ ] Fix rough edges, missing runtime deps, and ergonomics bugs discovered while dogfooding.
+- [ ] Fix any blockers, missing firmware, or ergonomics issues discovered while dogfooding.
 
 **Exit Criteria:** You can comfortably build packages, edit code, commit/push, and update Freeside entirely from the running SSD installation.
 
 ---
 
-## Milestone 3: Docs, Website & Launch (Week 3: Dec 26 – Jan 3, ~16–24 hrs)
+## Milestone 3: Docs, Website & Launch (Dec 30 – Jan 3)
 
-**Goal:** Accurate, complete documentation, live `freeside-os.github.io`, and a crisp launch post.
+**Goal:** Complete, reviewed documentation, a polished `freeside-os.github.io` landing page, and a crisp launch post.
 
-### Documentation Audit (`docs/`)
-- [ ] Update [package_management.md](docs/specifications/package_management.md), [system_architecture.md](docs/specifications/system_architecture.md), and [profiles_registry.md](docs/reference/profiles_registry.md) so every spec clearly reflects what is implemented vs. roadmap.
-- [ ] Update [installer/README.md](installer/README.md) (`--finish-install` → `post-install`, `freeside-hydrate.service` → `freeside-post-install.service`, fix broken spec link).
-- [ ] Add a concise "Try Freeside in QEMU / Install to SSD" quickstart guide under `docs/guides/`.
-- [ ] Review all docs for broken links, outdated commands, or stale schemas.
+### Documentation Audit & Gaps (`docs/`)
+- [x] Update [package_management.md](docs/specifications/package_management.md), [profiles_registry.md](docs/reference/profiles_registry.md), [rig.md](docs/specifications/rig.md), and `FLIP-0001`/`0002`/`0003` with current implementation status.
+- [x] Set up GitHub Pages workflow ([docs/.github/workflows/pages.yml](docs/.github/workflows/pages.yml)) for `https://freeside-os.github.io/docs`.
+- [ ] Improve existing specs & guides and fill any missing documentation gaps (verify [system_architecture.md](docs/specifications/system_architecture.md), [file_schemas.md](docs/reference/file_schemas.md), and all `docs/guides/` match current CLI/architecture).
+- [ ] Fix stale CLI examples in [installer/README.md](installer/README.md) (`--plan-only` / `--from-plan` → `plan` / `apply`).
+- [ ] Add a concise **"Try Freeside in QEMU / Install to SSD"** quickstart guide under `docs/guides/`.
+- [ ] Review all docs for broken links, outdated commands, and Mermaid rendering on `https://freeside-os.github.io/docs`.
 
-### Website (`freeside-os.github.io`)
-- [ ] Publish `docs/` to `https://freeside-os.github.io/docs` via GitHub Pages (already configured with Jekyll `just-the-docs` and the `wintermute` theme in [docs/_config.yml](docs/_config.yml)).
-- [ ] Verify Mermaid diagrams, search, and navigation render cleanly on GitHub Pages.
-- [ ] Build a focused landing page in the `freeside-os.github.io` repo:
-  - 30-second pitch & architectural highlights (`musl` + `uutils` + `systemd`/UKI + Btrfs/OverlayFS + `straylight` + `wintermute`).
-  - Architecture diagram + short terminal/QEMU demo (install → Stage 2 hydration → atomic Btrfs update).
-  - Direct links to `/docs`, GitHub org, and current status.
+### Public Website (`freeside-os.github.io`)
+- [ ] Build and deploy the `freeside-os.github.io` landing page covering:
+  - **What Freeside is & core characteristics:** `musl` libc, `uutils`, immutable read-only `/usr` (atomic Btrfs `@rootfs_*` generations + rollback), `/etc` OverlayFS with factory reset, signed UKI + `systemd-boot` + LUKS2/TPM2, Discoverable Partitions (DPS), and zero host compilation leakage (`systemd-nspawn`).
+  - **Ecosystem & components:**
+    - **Straylight** (`straylight` CLI, `straylightd` Varlink daemon, `straylight-registry` & multi-repo publishing)
+    - **fstools** (packaging, initrd, sandbox, and Live ISO builder toolkit)
+    - **Wintermute** (autonomous agentic packaging & maintenance harness)
+    - **rig** (unified workspace DAG build/dev CLI & MCP server)
+    - **freeside-installer** (declarative Textual TUI installer)
+  - Architecture diagram + short terminal/QEMU demo (install → `straylight sync` → atomic Btrfs generation switch).
+  - Direct links to `/docs`, GitHub org, and honest "What works today vs. Roadmap" section.
 
 ### Staged Launch
 - [ ] **Jan 1–2:** Share in company internal `#linux` channel; gather feedback and tighten README/FAQ/landing page.
@@ -106,10 +105,9 @@
 
 ---
 
-## Deferred (Post-Launch / Stretch Goals)
+## Deferred (Post-Launch)
 
-Keep these out of the 3-week critical path unless Milestone 1 & 2 finish early:
-* `straylightd` socket-activated daemon (`/run/straylightd.sock` + `SO_PEERCRED`).
+* `NetworkManager` + `desktop` Wayland profile.
 * `casync` chunking and `.caidx` distribution pipeline.
-* `desktop` Wayland profile.
-* `straylight add`, `straylight diff`, and `straylight reset` commands.
+* `straylight diff`, `straylight reset`, and `versions` history lookup.
+* `freesidectl` and the automated Wintermute curator/gating loop.

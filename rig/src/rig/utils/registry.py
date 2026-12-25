@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import socket
 import subprocess
+import sys
+import time
 from pathlib import Path
 
 import click
+from rich.console import Console
 
 from rig.config import RigConfig
 from rig.core.runner import run_cmd
+from rig.core.ui import get_active_runner
 
 
 def _require_registry_bin(cfg: RigConfig) -> Path:
@@ -99,13 +103,31 @@ def generate_local_repo(
     if no_copy:
         cmd.append("--no-copy")
 
-    run_cmd(
-        cmd,
-        cwd=cfg.workspace_root,
-        env=cfg.straylight_env(),
-        verbose=verbose,
-        label="straylight-registry generate",
-    )
+    t0 = time.monotonic()
+    active = get_active_runner()
+    status_msg = f"Generating signed repository metadata for '{branch}'..."
+    if not verbose and active is None and sys.stdout.isatty():
+        with Console().status(status_msg):
+            run_cmd(
+                cmd,
+                cwd=cfg.workspace_root,
+                env=cfg.straylight_env(),
+                verbose=False,
+                label="straylight-registry generate",
+            )
+    else:
+        if active is None:
+            click.echo(f"=== [rig] {status_msg} ===")
+        run_cmd(
+            cmd,
+            cwd=cfg.workspace_root,
+            env=cfg.straylight_env(),
+            verbose=verbose,
+            label="straylight-registry generate",
+        )
+    if active is None:
+        elapsed = time.monotonic() - t0
+        click.secho(f"✓ Generated repository metadata for '{branch}' ({elapsed:.1f}s)", fg="green")
     return out_dir, pub_path
 
 

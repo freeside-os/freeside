@@ -85,3 +85,52 @@ def test_resolve_manifest_version(tmp_path: Path):
     manifest.write_text('[package]\nname = "straylight"\n', encoding="utf-8")
     with pytest.raises(ValueError, match=r"Missing \[package\]\.version"):
         _resolve_manifest_version(manifest)
+
+
+def test_rust_source_tarball_cleans_old_tarballs(tmp_path: Path, monkeypatch):
+    import rig.projects.profiles.rust as rust_mod
+
+    (tmp_path / "freeside.toml").write_text(
+        """
+[repos.straylight]
+kind = "rust"
+binaries = ["straylight"]
+package_sync = { pkg = "straylight", mode = "source-tarball" }
+""",
+        encoding="utf-8",
+    )
+    repo = tmp_path / "straylight"
+    (repo / "src").mkdir(parents=True)
+    (repo / "Cargo.toml").write_text('[package]\nname = "straylight"\n', encoding="utf-8")
+    (repo / "src" / "main.rs").write_text("fn main() {}\n", encoding="utf-8")
+    (repo / "target" / "release").mkdir(parents=True)
+    (repo / "target" / "release" / "straylight").write_text("bin", encoding="utf-8")
+
+    pkg_dir = tmp_path / "packages" / "straylight"
+    pkg_dir.mkdir(parents=True)
+    old_tarball = pkg_dir / "straylight-1.0.0.tar.gz"
+    old_tarball.write_bytes(b"stale")
+    manifest = pkg_dir / "package.manifest"
+    manifest.write_text(
+        f"""[package]
+name = "straylight"
+version = "1.1.0"
+
+[[sources]]
+file = "straylight-1.1.0.tar.gz"
+checksum = {{ algorithm = "sha256", value = "{"0" * 64}" }}
+""",
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(rust_mod, "run_cmd", lambda *args, **kwargs: None)
+
+    cfg = load_config(tmp_path)
+    proj = ProjectRegistry(cfg).require("straylight")
+    proj.build()
+
+    new_tarball = pkg_dir / "straylight-1.1.0.tar.gz"
+    assert new_tarball.is_file()
+    assert not old_tarball.exists()
+    expected_hash = compute_sha256(new_tarball)
+    assert f'value = "{expected_hash}"' in manifest.read_text(encoding="utf-8")

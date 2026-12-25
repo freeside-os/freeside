@@ -130,3 +130,19 @@ def test_registry_pubkey_cmd_prints_key_id_and_key(tmp_path: Path):
     )
     assert res_path.exit_code == 0
     assert res_path.output.strip() == str(kdir / "dev123.pub")
+
+
+def test_generate_local_repo_emits_progress_feedback(tmp_path: Path, capsys):
+    cfg = _make_ws(tmp_path)
+    (cfg.build_dir / "straylight-registry").write_text("bin", encoding="utf-8")
+    kdir = cfg.build_dir / "repo-keys"
+    kdir.mkdir(parents=True, exist_ok=True)
+    (kdir / "dev123.key").write_text("priv\n", encoding="utf-8")
+    (kdir / "dev123.pub").write_text("pubhex\n", encoding="utf-8")
+
+    with patch("rig.utils.registry.run_cmd"):
+        generate_local_repo(cfg, branch="main", no_copy=True)
+
+    captured = capsys.readouterr()
+    assert "Generating signed repository metadata for 'main'..." in captured.out
+    assert "✓ Generated repository metadata for 'main'" in captured.out

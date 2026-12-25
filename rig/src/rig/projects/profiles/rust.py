@@ -107,6 +107,9 @@ class RustProject(Project):
                     archive_path = pkg_dir / archive
                     _create_deterministic_tarball(self.cfg.workspace_root, self.repo_cfg.path, archive_path)
                     sync_manifest_checksum(manifest_path, archive, compute_sha256(archive_path))
+                    for old_archive in pkg_dir.glob(f"{sync.pkg}-*.tar.gz"):
+                        if old_archive != archive_path and old_archive.is_file():
+                            old_archive.unlink()
 
                 self.record_build()
 
