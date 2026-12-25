@@ -145,14 +145,16 @@ def update_uki(
             raise FileNotFoundError(f"No .efi file found in {latest}")
         efi_file = efis[0]
         uki_name = efi_file.name
+        size_mib = efi_file.stat().st_size / (1024 * 1024)
         env = {**os.environ, "MTOOLS_SKIP_CHECK": "1"}
         img_spec = f"{disk_path}@@{offset}"
-        subprocess.run(["mmd", "-i", img_spec, "::EFI/freeside"], env=env, stderr=subprocess.DEVNULL)
-        subprocess.run(["mdel", "-i", img_spec, f"::EFI/freeside/{uki_name}"], env=env, stderr=subprocess.DEVNULL)
-        subprocess.run(["mcopy", "-i", img_spec, str(efi_file), f"::EFI/freeside/{uki_name}"], env=env, check=True)
-        subprocess.run(["mdel", "-i", img_spec, "::EFI/BOOT/BOOTX64.EFI"], env=env, stderr=subprocess.DEVNULL)
-        subprocess.run(["mcopy", "-i", img_spec, str(efi_file), "::EFI/BOOT/BOOTX64.EFI"], env=env, check=True)
-    click.echo("=== [disk] UKI update complete! ===")
+        subprocess.run(["mmd", "-i", img_spec, "::/EFI/freeside"], env=env, stderr=subprocess.DEVNULL)
+        subprocess.run(
+            ["mcopy", "-D", "o", "-i", img_spec, str(efi_file), f"::/EFI/freeside/{uki_name}"],
+            env=env,
+            check=True,
+        )
+    click.echo(f"=== [disk] Updated ::/EFI/freeside/{uki_name} ({size_mib:.1f} MiB) in {disk_path} ===")
 
 
 def _inspect_esp(disk_path: Path, action: str, req_path: str, mtools_env: dict[str, str]) -> None:
