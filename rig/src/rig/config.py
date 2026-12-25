@@ -58,7 +58,7 @@ class QemuConfig:
 class LiveConfig:
     iso: str = "build/freeside-live.iso"
     disk: str = "build/disk.img"
-    disk_size: str = "10G"
+    disk_size: str = "50G"
     groups: tuple[str, ...] = ("base", "system")
     qemu: QemuConfig = field(default_factory=QemuConfig)
 
@@ -184,7 +184,7 @@ def _parse_live_config(live_raw: dict[str, Any]) -> LiveConfig:
     return LiveConfig(
         iso=str(live_raw.get("iso", "build/freeside-live.iso")),
         disk=str(live_raw.get("disk", "build/disk.img")),
-        disk_size=str(live_raw.get("disk_size", "10G")),
+        disk_size=str(live_raw.get("disk_size", "50G")),
         groups=tuple(str(g) for g in live_raw.get("groups", ["base", "system"])),
         qemu=qemu,
     )

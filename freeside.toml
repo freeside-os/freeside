@@ -41,7 +41,7 @@ optional = true
 [live]
 iso = "build/freeside-live.iso"
 disk = "build/disk.img"
-disk_size = "10G"
+disk_size = "50G"
 groups = ["base", "system"]
 
 [live.qemu]
