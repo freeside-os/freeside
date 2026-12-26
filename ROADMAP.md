@@ -17,7 +17,7 @@
 * **SSH:** `openssh` (10.6p2 in `system` group, `sshd` disabled by default; full `~/.ssh/config`, Ed25519, and `git` compatibility).
 * **Installer & Hydration Flow:** Stage 1 handles network setup + config carryover, installs `freeside-installer` in the Live ISO, and seeds Gen 0 `state.toml` (with branch/profile). On first login after `systemd-firstboot`, the user runs `straylight sync` to hydrate their target profile into a new `@rootfs_*` Btrfs generation.
 * **Package Management & Distribution:** Full socket-activated `straylightd` Varlink daemon (`/run/straylightd.sock`), Polkit + `SO_PEERCRED` auth, 3-way Merkle tree sync over HTTP(S), Btrfs `@rootfs_*` generation management, WAL crash recovery (`straylight-recover.service`), `straylight-registry` + multi-repo publishing + Ed25519 attestation (`FLIP-0003`). `casync` chunking remains deferred to post-launch.
-* **Dev Tooling on SSD:** [.mise.toml](.mise.toml) manages `python`, `uv`, and `just` (and auto-syncs `rig` and `wintermute` venvs).
+* **Dev Tooling on SSD:** [.mise.toml](.mise.toml) manages `python`, `uv`, `just`, and `rust` (and auto-syncs `rig` and `wintermute` venvs).
 
 ---
 
@@ -60,7 +60,7 @@
 - [ ] Verify both **KVM+QEMU** passthrough boot and **bare-metal UEFI boot** (LUKS unlock + TPM2 if applicable + Ethernet/Wi-Fi + `openssh`).
 
 ### Self-Hosting Dogfooding (Dec 27 – Dec 29)
-- [ ] Install `mise` (musl binary) on the SSD and verify `mise install` (`uv`, `python`, `just`) + `rig` / `wintermute` venvs work cleanly on musl.
+- [ ] Install `mise` (musl binary) on the SSD and verify `mise install` (`uv`, `python`, `just`, `rust`) + `rig` / `wintermute` venvs work cleanly on musl.
 - [ ] Clone the `freeside` workspace on the running SSD installation.
 - [ ] Run real dev workflows inside Freeside:
   - [ ] `rig status` and `rig build straylight`
