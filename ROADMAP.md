@@ -87,7 +87,7 @@
 
 ### Public Website (`freeside-os.github.io`)
 - [ ] Build and deploy the `freeside-os.github.io` landing page covering:
-  - **What Freeside is & core characteristics:** `musl` libc, `uutils`, immutable read-only `/usr` (atomic Btrfs `@rootfs_*` generations + rollback), `/etc` OverlayFS with factory reset, signed UKI + `systemd-boot` + LUKS2/TPM2, Discoverable Partitions (DPS), and zero host compilation leakage (`systemd-nspawn`).
+  - **What Freeside is & core characteristics:** `musl` libc, `uutils`, immutable read-only `/usr` (atomic Btrfs `@rootfs_*` generations + rollback), `/etc` OverlayFS with factory reset, UKI + `systemd-boot` + LUKS2/TPM2 *(Secure Boot signing planned in FLIP-0002)*, Discoverable Partitions (DPS), and zero host compilation leakage (`systemd-nspawn`).
   - **Ecosystem & components:**
     - **Straylight** (`straylight` CLI, `straylightd` Varlink daemon, `straylight-registry` & multi-repo publishing)
     - **fstools** (packaging, initrd, sandbox, and Live ISO builder toolkit)
