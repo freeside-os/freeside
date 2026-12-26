@@ -455,6 +455,7 @@ def test_mcp_tool_registry_flags(tmp_path: Path):
     build_params = {p["name"] for p in by_id["build"]["parameters"]}
     assert "no_tests" not in build_params
     assert "dry_run" in build_params
+    assert "skip_live_iso" in build_params
     assert by_id["run"]["agent_allowed"] is False
     assert by_id["shell"]["agent_allowed"] is False
     assert by_id["clean"]["agent_allowed"] is False
@@ -514,6 +515,47 @@ def test_dry_run_heavy_build_allowed_in_non_interactive(tmp_path: Path):
     assert "Plan (" in res.output
     assert res_sub.exit_code == 0
     assert "Plan (" in res_sub.output
+
+
+def test_cli_build_skip_live_iso_dry_run_and_reject_live_iso(tmp_path: Path):
+    from click.testing import CliRunner
+
+    cfg = _make_cfg(tmp_path)
+    fake_status = {
+        "host_tools": {
+            "straylight": {"state": "STALE", "reasons": ["source changed"]},
+            "fstools": {"state": "UP-TO-DATE", "reasons": []},
+            "installer": {"state": "UP-TO-DATE", "reasons": []},
+        },
+        "packages": {"fresh": [], "stale": [], "missing": []},
+        "sandbox": {"state": "STALE", "reasons": ["base changed"]},
+        "live": {"state": "MISSING", "reasons": ["missing"], "stale_inputs": [], "missing_inputs": []},
+    }
+    runner = CliRunner()
+    with (
+        patch("rig.workspace.Workspace.evaluate_status", return_value=fake_status),
+        patch(
+            "rig.workspace.Workspace._load_package_groups",
+            return_value={"straylight": "system"},
+        ),
+    ):
+        res = runner.invoke(
+            main,
+            ["--workspace", str(cfg.workspace_root), "build", "--skip-live-iso", "--dry-run"],
+        )
+        res_bad = runner.invoke(
+            main,
+            ["--workspace", str(cfg.workspace_root), "build", "live-iso", "--skip-live-iso"],
+        )
+
+    assert res.exit_code == 0
+    assert "Plan (" in res.output
+    assert "straylight" in res.output
+    assert "sandbox-root.tgz" in res.output
+    assert "live_iso" not in res.output
+
+    assert res_bad.exit_code != 0
+    assert isinstance(res_bad.exception, ValueError)
 
 
 def test_rust_build_does_not_run_cargo_test(tmp_path: Path):

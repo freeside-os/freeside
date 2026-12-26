@@ -212,9 +212,12 @@ def compute_plan(
     graph: PackageGraph,
     force: bool = False,
     explicit: bool = True,
+    skip_live_iso: bool = False,
     expand_reverse_deps: Callable[[set[str]], set[str]] | None = None,
 ) -> list[PlanStep]:
     """Compute an ordered, deduplicated build plan for a resolved target."""
+    if kind == "live-iso" and skip_live_iso:
+        raise ValueError("Cannot combine target 'live-iso' with --skip-live-iso.")
     if kind == "tools":
         names = tuple(
             name for name, rc in cfg.repos.items() if rc.kind in ("rust", "python-pex")
@@ -431,15 +434,18 @@ def compute_plan(
                 )
             )
 
-        live_reasons = status.get("live", {}).get("reasons", [])
-        reason = "; ".join(live_reasons) or ("forced rebuild" if force else "upstream packages rebuilt")
-        steps.append(
-            PlanStep(
-                kind="live_iso",
-                target=cfg.live.iso,
-                reason=reason,
-                requires_confirm=not explicit,
+        if not skip_live_iso:
+            live_reasons = status.get("live", {}).get("reasons", [])
+            reason = "; ".join(live_reasons) or (
+                "forced rebuild" if force else "upstream packages rebuilt"
             )
-        )
+            steps.append(
+                PlanStep(
+                    kind="live_iso",
+                    target=cfg.live.iso,
+                    reason=reason,
+                    requires_confirm=not explicit,
+                )
+            )
 
     return _dedupe_steps(steps)

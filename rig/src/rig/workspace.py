@@ -132,6 +132,7 @@ class Workspace:
         dependents: str | None = None,
         force: bool = False,
         explicit: bool = True,
+        skip_live_iso: bool = False,
     ) -> list[PlanStep]:
         kind, val = self.resolve_build_target(
             target, pkg=pkg, pkg_group=pkg_group, dependents=dependents
@@ -147,6 +148,7 @@ class Workspace:
                 graph=PackageGraph(groups={}, reverse_deps={}),
                 force=force,
                 explicit=explicit,
+                skip_live_iso=skip_live_iso,
             )
 
         status = self.evaluate_status()
@@ -160,6 +162,7 @@ class Workspace:
             graph=graph,
             force=force,
             explicit=explicit,
+            skip_live_iso=skip_live_iso,
             expand_reverse_deps=self._expand_reverse_dependents,
         )
 

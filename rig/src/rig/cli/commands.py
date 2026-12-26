@@ -106,6 +106,7 @@ def register_commands(main: click.Group) -> None:
     @click.option("--dependents", default=None, help="Build all OS packages depending on PKG.")
     @click.option("--keep-sandbox", is_flag=True, help="Keep sandbox directory after package build.")
     @click.option("--force", is_flag=True, help="Force host-tool rebuild even if up to date.")
+    @click.option("--skip-live-iso", is_flag=True, help="Rebuild all stale upstream artifacts without building the Live ISO.")
     @click.option("--dry-run", is_flag=True, help="Preview the minimal DAG rebuild plan without executing.")
     @click.option("-v", "--verbose", is_flag=True, help="Stream full build output instead of capturing.")
     @click.pass_context
@@ -123,6 +124,7 @@ def register_commands(main: click.Group) -> None:
         dependents: str | None,
         keep_sandbox: bool,
         force: bool,
+        skip_live_iso: bool,
         dry_run: bool,
         verbose: bool,
     ) -> None:
@@ -140,6 +142,7 @@ def register_commands(main: click.Group) -> None:
             dependents=dependents,
             force=force,
             explicit=True,
+            skip_live_iso=skip_live_iso,
         )
         effective_dry_run = dry_run or cli.dry_run
         if (

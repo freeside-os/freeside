@@ -16,6 +16,9 @@ from rig.mcp.registry import export_tool_registry, resolve_option_flag
 
 MCP_PROTOCOL_VERSION = "2024-11-05"
 
+# 64 MiB line buffer cap for incoming JSON-RPC frames (Python's default is 64 KiB).
+_STREAM_LIMIT = 64 * 1024 * 1024
+
 SubprocessRunner = Callable[
     [list[str], Path, dict[str, str]],
     Awaitable[tuple[int, str]],
@@ -352,7 +355,7 @@ async def serve_stdio(
     allowed_roots: tuple[Path, ...] = (),
 ) -> None:
     loop = asyncio.get_running_loop()
-    reader = asyncio.StreamReader()
+    reader = asyncio.StreamReader(limit=_STREAM_LIMIT)
     protocol = asyncio.StreamReaderProtocol(reader)
     await loop.connect_read_pipe(lambda: protocol, sys.stdin.buffer)
 

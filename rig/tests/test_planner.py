@@ -265,3 +265,63 @@ def test_compute_plan_converges_to_empty_after_execution(
 
     follow_up = compute_plan(target_kind, target_val, cfg=cfg, status=state, graph=graph, explicit=True)
     assert follow_up == []
+
+
+def test_skip_live_iso_rebuilds_upstream_without_live_iso(tmp_path: Path):
+    cfg = _make_cfg(tmp_path)
+    graph = _default_graph()
+    status = _clean_status()
+    status["host_tools"]["straylight"] = {"state": "STALE", "reasons": ["source changed"]}
+    status["packages"]["stale"] = [("musl", "changed"), ("llvm", "changed")]
+    status["sandbox"] = {"state": "STALE", "reasons": ["input package(s) stale"]}
+    status["live"] = {"state": "MISSING", "reasons": ["artifact does not exist"], "stale_inputs": [], "missing_inputs": []}
+
+    steps = compute_plan("all", "all", cfg=cfg, status=status, graph=graph, explicit=True, skip_live_iso=True)
+
+    assert [(s.kind, s.target) for s in steps] == [
+        ("host_tool", "straylight"),
+        ("package_group", "base"),
+        ("package_group", "builder"),
+        ("sandbox", "sandbox-root.tgz"),
+        ("package_group", "system"),
+        ("package_group", "live-image"),
+    ]
+    assert all(s.kind != "live_iso" for s in steps)
+
+
+def test_skip_live_iso_empty_when_only_live_iso_dirty(tmp_path: Path):
+    cfg = _make_cfg(tmp_path)
+    graph = _default_graph()
+    status = _clean_status()
+    status["live"] = {"state": "MISSING", "reasons": ["artifact does not exist"], "stale_inputs": [], "missing_inputs": []}
+
+    assert compute_plan("all", "all", cfg=cfg, status=status, graph=graph, skip_live_iso=True) == []
+    assert compute_plan("all", "all", cfg=cfg, status=status, graph=graph, force=True, skip_live_iso=True) == []
+
+
+def test_skip_live_iso_rejects_explicit_live_iso_target(tmp_path: Path):
+    cfg = _make_cfg(tmp_path)
+    graph = _default_graph()
+    status = _clean_status()
+
+    with pytest.raises(ValueError, match="Cannot combine target 'live-iso' with --skip-live-iso"):
+        compute_plan("live-iso", "live-iso", cfg=cfg, status=status, graph=graph, skip_live_iso=True)
+
+
+def test_skip_live_iso_converges_to_empty(tmp_path: Path):
+    cfg = _make_cfg(tmp_path)
+    graph = _default_graph()
+    state = deepcopy(_clean_status())
+    state["host_tools"]["straylight"] = {"state": "STALE", "reasons": ["src"]}
+    state["packages"]["stale"] = [("musl", "changed")]
+    state["sandbox"] = {"state": "STALE", "reasons": ["input package(s) stale"]}
+    state["live"] = {"state": "MISSING", "reasons": ["artifact does not exist"], "stale_inputs": [], "missing_inputs": []}
+
+    steps = compute_plan("all", "all", cfg=cfg, status=state, graph=graph, explicit=True, skip_live_iso=True)
+    assert steps
+
+    for step in steps:
+        _simulate_step(step.kind, step.target, state, cfg, graph)
+
+    follow_up = compute_plan("all", "all", cfg=cfg, status=state, graph=graph, explicit=True, skip_live_iso=True)
+    assert follow_up == []
