@@ -1,14 +1,14 @@
 # todos
 # - remove all man pages (replace with something else like `tealdeer` - https://docs.tealdeer.org/).
-# - reorganize `/usr/lib/freeside/linux`
 # - straylight-registry: package scanning on upload
-# - straylight reset (/etc factory reset - either package or all)
-# - straylight: show a small summary before doing a sync
-# - installer: keep the install.toml in the /etc/freeside of the installed system?
+# - snapshots / temporary (for OS development - point to local repo)
 # - rig utils disk: missing create/reset disk
+# - registry as a different package
 # - registry ui?
 #
-#
+# - straylight/freesidectl reset (/etc factory reset - either package or all)
+# - generation management: should it be on freesidectl?
+# - generation: give generations names
 
 # system
 
@@ -16,17 +16,13 @@ fwupd
 linux-firmware
 ~which~/type
 tldr
-bat
-rg
-fzf
-fd
 
 # server
 xh (httpie alternative in rust)
 podman-compose
 netcat-openbsd
 iproute2
-dnsmasq
+dnsmasq?
 bluez
 nftables
 ufw  # check kernel netfilter config / no iptables / yes nftables
@@ -36,5 +32,12 @@ pipewire + wireplumber
 wayland
 gstreamer
 mesa
+
+# extra
+bat
+rg
+fd
+fzf
+
 kitty
 
