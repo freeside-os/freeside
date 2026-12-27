@@ -9,6 +9,7 @@ notes.md
 .wintermute/
 sandbox/
 .adk/
+__pycache__/
 
 # Ignore cloned sub-repositories
 .github/
