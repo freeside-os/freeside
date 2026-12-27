@@ -7,7 +7,7 @@ packages = ["linux-modules"]
 description = "Headless server with containers, shells, and network diagnostics"
 inherits = "core"
 groups = ["server"]
-packages = ["openssh"]
+packages = []
 
 [profiles.dev]
 description = "Self-hosting Freeside development workstation"
