@@ -282,6 +282,7 @@ class Workspace:
         *,
         disk_override: str | None = None,
         include_disk: bool = False,
+        old: bool = False,
         dry_run: bool = False,
         yes: bool = False,
         non_interactive: bool = False,
@@ -292,6 +293,8 @@ class Workspace:
                 raise ValueError(
                     f"Unknown clean target {target!r}. Expected: tools, sandbox, live, packages, all, or a project name."
                 )
+        if old and target != "packages":
+            raise ValueError("--old is only valid with the 'packages' clean target.")
 
         ops: list[tuple[str, Callable[[], None]]] = []
         paths_to_remove: list[Path] = []
@@ -312,7 +315,11 @@ class Workspace:
             paths_to_remove.extend(
                 self.live_iso.clean_paths(disk_override=disk_override, include_disk=include_disk)
             )
-        if target in ("packages", "all"):
+        if target == "packages" and old:
+            old_paths = self.packages.old_tarballs()
+            paths_to_remove.extend(old_paths)
+            ops.append(("old packages", lambda p=old_paths: self.packages.clean_old(p)))
+        elif target in ("packages", "all"):
             ops.append(("packages", self.packages.clean))
             paths_to_remove.extend(self.packages.clean_paths())
         if target not in ("tools", "sandbox", "live", "packages", "all"):

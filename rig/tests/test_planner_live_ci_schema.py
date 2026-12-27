@@ -404,6 +404,72 @@ def test_clean_guardrails_required_target_dry_run_confirm(tmp_path: Path):
     assert not cache_dir.exists()
 
 
+def test_clean_packages_old_dry_run_and_validation(tmp_path: Path, monkeypatch):
+    import subprocess as sp
+    from click.testing import CliRunner
+
+    cfg = _make_cfg(tmp_path)
+    (cfg.packages_dir / "fish").mkdir(parents=True)
+    (cfg.packages_dir / "fish" / "package.manifest").write_text(
+        '[package]\nname = "fish"\nversion = "4.10.0"\ndescription = "fish"\ngroup = "system"\n',
+        encoding="utf-8",
+    )
+    cfg.output_dir.mkdir(parents=True)
+    cur_tb = cfg.output_dir / "fish-4.10.0-1.tar.gz"
+    old_tb = cfg.output_dir / "fish-4.9.3-1.tar.gz"
+    orphan_tb = cfg.output_dir / "removed-1.0.0-1.tar.gz"
+    cur_tb.write_bytes(b"current")
+    old_tb.write_bytes(b"old")
+    orphan_tb.write_bytes(b"orphan")
+
+    # Point fstools import at real workspace fstools/src
+    real_fstools_src = Path(__file__).resolve().parents[2] / "fstools" / "src"
+    (tmp_path / "fstools").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "fstools" / "src").symlink_to(real_fstools_src)
+
+    runner = CliRunner()
+
+    # --old is rejected for non-packages targets
+    res_bad = runner.invoke(
+        main, ["--workspace", str(cfg.workspace_root), "clean", "sandbox", "--old"]
+    )
+    assert res_bad.exit_code != 0
+
+    # --dry-run previews only old/orphaned tarballs and keeps all files
+    res_dry = runner.invoke(
+        main, ["--workspace", str(cfg.workspace_root), "clean", "packages", "--old", "--dry-run"]
+    )
+    assert res_dry.exit_code == 0, res_dry.output
+    assert "fish-4.9.3-1.tar.gz" in res_dry.output
+    assert "removed-1.0.0-1.tar.gz" in res_dry.output
+    assert "fish-4.10.0-1.tar.gz" not in res_dry.output
+    assert cur_tb.exists() and old_tb.exists() and orphan_tb.exists()
+
+    # --yes deletes only the old/orphaned tarballs via sudo rm -f
+    removed: list[str] = []
+
+    def fake_run(cmd, *args, **kwargs):
+        if cmd[:3] == ["sudo", "rm", "-f"]:
+            for item in cmd[3:]:
+                removed.append(item)
+                Path(item).unlink(missing_ok=True)
+        return sp.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr("rig.artifacts.packages.subprocess.run", fake_run)
+
+    res_yes = runner.invoke(
+        main, ["--workspace", str(cfg.workspace_root), "clean", "packages", "--old", "--yes"]
+    )
+    assert res_yes.exit_code == 0, res_yes.output
+    assert cur_tb.exists()
+    assert not old_tb.exists()
+    assert not orphan_tb.exists()
+    assert sorted(Path(p).name for p in removed) == [
+        "fish-4.9.3-1.tar.gz",
+        "removed-1.0.0-1.tar.gz",
+    ]
+
+
 def test_resolve_build_target_and_default_all_ci(tmp_path: Path):
     cfg = _make_cfg(tmp_path)
     (tmp_path / "straylight").mkdir()

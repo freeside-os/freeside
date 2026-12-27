@@ -201,6 +201,11 @@ def register_commands(main: click.Group) -> None:
     @click.argument("target")
     @click.option("--disk", default=None, help="Override disk path for 'live'/'all' (block devices are never deleted).")
     @click.option("--include-disk", is_flag=True, help="Also delete the VM disk image when cleaning 'live' or 'all'.")
+    @click.option(
+        "--old",
+        is_flag=True,
+        help="When cleaning 'packages', only remove old/orphaned tarballs not matching current manifests.",
+    )
     @click.option("--dry-run", is_flag=True, help="Preview paths and sizes to be deleted without removing anything.")
     @click.option("-y", "--yes", is_flag=True, help="Skip confirmation prompt.")
     @click.pass_context
@@ -215,6 +220,7 @@ def register_commands(main: click.Group) -> None:
         target: str,
         disk: str | None,
         include_disk: bool,
+        old: bool,
         dry_run: bool,
         yes: bool,
     ) -> None:
@@ -224,6 +230,7 @@ def register_commands(main: click.Group) -> None:
             target,
             disk_override=disk,
             include_disk=include_disk,
+            old=old,
             dry_run=dry_run or cli.dry_run,
             yes=yes or cli.yes,
             non_interactive=cli.non_interactive,

@@ -59,6 +59,27 @@ class PackagesArtifact(Artifact):
                 verbose=verbose,
             )
 
+    def old_tarballs(self) -> list[Path]:
+        """Return tarballs in output_dir that do not match any current package manifest version."""
+        if not self.cfg.output_dir.is_dir():
+            return []
+        ensure_fstools_importable(self.cfg)
+        from fstools.pkg import load_all_manifests
+
+        manifests = load_all_manifests(str(self.cfg.packages_dir))
+        expected = {f"{name}-{m.package.version}-1.tar.gz" for name, m in manifests.items()}
+        return sorted(
+            p
+            for p in self.cfg.output_dir.iterdir()
+            if p.is_file() and p.name.endswith(".tar.gz") and p.name not in expected
+        )
+
+    def clean_old(self, paths: list[Path] | None = None) -> None:
+        targets = self.old_tarballs() if paths is None else paths
+        if not targets:
+            return
+        subprocess.run(["sudo", "rm", "-f", *(str(p) for p in targets)], check=True)
+
     def clean_paths(self) -> list[Path]:
         candidates = (
             self.cfg.output_dir,
