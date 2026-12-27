@@ -46,6 +46,8 @@ def build_mcp_tools(schema_payload: dict[str, Any], *, include_all: bool = False
     """Convert `export_tool_registry` output into MCP `tools/list` tool definitions."""
     tools: list[dict[str, Any]] = []
     for cmd in schema_payload.get("commands", []):
+        if cmd.get("mcp_blocked", False):
+            continue
         if not include_all and not cmd.get("agent_allowed", True):
             continue
         properties: dict[str, Any] = {}
@@ -86,6 +88,8 @@ def build_mcp_tools(schema_payload: dict[str, Any], *, include_all: bool = False
                     "affected_repos": list(cmd.get("affected_repos", [])),
                     "lock_scope": cmd.get("lock_scope"),
                     "agent_allowed": bool(cmd.get("agent_allowed", True)),
+                    "auto_yes": bool(cmd.get("auto_yes", False)),
+                    "mcp_blocked": bool(cmd.get("mcp_blocked", False)),
                     "parameters": list(cmd.get("parameters", [])),
                 },
             }
@@ -125,6 +129,8 @@ def build_cli_argv(
 ) -> tuple[list[str], Path, dict[str, str]]:
     """Translate MCP tool arguments into `(argv, cwd, env)` for `rig`."""
     meta = tool_def["_meta"]
+    if meta.get("mcp_blocked", False):
+        raise ValueError(f"Tool '{tool_def['name']}' is blocked in MCP mode.")
     allowed_keys = {p["name"] for p in meta.get("parameters", [])} | {"_workspace", "_build_root"}
     unknown_keys = sorted(set(arguments.keys()) - allowed_keys)
     if unknown_keys:
@@ -149,7 +155,10 @@ def build_cli_argv(
         env["STRAYLIGHT_BUILDER_OUTPUT_ROOT"] = str(bpath / "packages")
 
     exe = _resolve_rig_exe(rig_exe)
-    argv = [exe, "--non-interactive", "--workspace", str(ws_path), *meta["cli_args"]]
+    argv = [exe, "--non-interactive"]
+    if meta.get("auto_yes", False):
+        argv.append("--yes")
+    argv.extend(["--workspace", str(ws_path), *meta["cli_args"]])
 
     for p in meta.get("parameters", []):
         pname = p["name"]

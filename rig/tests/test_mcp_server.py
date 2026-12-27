@@ -103,6 +103,7 @@ def test_build_cli_argv_with_worktree_hooks(tmp_path: Path):
         default_workspace=cfg.workspace_root,
         rig_exe="/usr/bin/rig",
     )
+    assert "--yes" in argv_grp
     assert argv_grp[-2:] == ["--pkg-group", "base"]
 
     argv_pkg, _, _ = build_cli_argv(
@@ -111,7 +112,27 @@ def test_build_cli_argv_with_worktree_hooks(tmp_path: Path):
         default_workspace=cfg.workspace_root,
         rig_exe="/usr/bin/rig",
     )
-    assert argv_pkg[-2:] == ["--pkg", "zlib"]
+    assert argv_pkg == [
+        "/usr/bin/rig",
+        "--non-interactive",
+        "--yes",
+        "--workspace",
+        str(cfg.workspace_root.resolve()),
+        "build",
+        "--pkg",
+        "zlib",
+    ]
+
+    # Non-auto_yes mutating tools (e.g. disk update-uki) must remain fail-closed without --yes
+    uki_tool = srv.tools_by_name["rig_utils_disk_update_uki"]
+    argv_uki, _, _ = build_cli_argv(
+        uki_tool,
+        {},
+        default_workspace=cfg.workspace_root,
+        rig_exe="/usr/bin/rig",
+    )
+    assert "--yes" not in argv_uki
+    assert "--yes" not in argv
 
 
 def test_build_cli_argv_enforces_allowed_roots(tmp_path: Path):
@@ -175,6 +196,27 @@ def test_mcp_initialize_tools_list_and_filtering(tmp_path: Path):
         assert "rig_clean" not in by_name
         assert "rig_mcp" not in by_name
         assert "rig_schema" not in by_name
+
+        # Even with include_all=True, mcp_blocked commands (clean) must stay hidden
+        srv_all = RigMcpServer(cfg, include_all=True)
+        writer_all = _MemWriter()
+        await srv_all.handle_message({"jsonrpc": "2.0", "id": 3, "method": "tools/list", "params": {}}, writer_all)  # type: ignore[arg-type]
+        all_names = {t["name"] for t in writer_all.lines[0]["result"]["tools"]}
+        assert "rig_run" in all_names
+        assert "rig_clean" not in all_names
+
+        # Direct build_cli_argv invocation for a blocked tool must raise ValueError
+        blocked_def = {
+            "name": "rig_clean",
+            "_meta": {"cli_args": ["clean"], "mcp_blocked": True, "parameters": []},
+        }
+        with pytest.raises(ValueError, match="blocked in MCP mode"):
+            build_cli_argv(
+                blocked_def,
+                {},
+                default_workspace=cfg.workspace_root,
+                rig_exe="/usr/bin/rig",
+            )
 
     asyncio.run(_run())
 

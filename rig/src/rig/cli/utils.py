@@ -69,11 +69,16 @@ def pkg_info_cmd(ctx: click.Context, pkg_name: str) -> None:
 
 @pkg_group.command(name="list")
 @click.option("--group", default=None, help="Filter by package group.")
+@click.option("--json", "as_json", is_flag=True, help="Emit structured JSON inventory (manifests + built artifacts).")
 @click.pass_context
 @tool_meta(read_only=True, affected_repos=("packages", "fstools"), agent_allowed=True)
-def pkg_list_cmd(ctx: click.Context, group: str | None) -> None:
+def pkg_list_cmd(ctx: click.Context, group: str | None, as_json: bool) -> None:
     """List packages and package groups."""
-    args = ["pkg", "list", "--group", group] if group else ["pkg", "list"]
+    args = ["pkg", "list"]
+    if group:
+        args.extend(["--group", group])
+    if as_json:
+        args.append("--json")
     run_fstools_cmd(require_workspace(ctx).cfg, args)
 
 
@@ -93,22 +98,84 @@ def pkg_create_cmd(ctx: click.Context, pkg_name: str, version: str, group: str, 
 
 
 @pkg_group.command(name="check-updates")
+@click.argument("pkgnames", nargs=-1)
 @click.option("--group", default=None, help="Check updates for a package group.")
+@click.option("--json", "as_json", is_flag=True, help="Emit structured JSON output.")
+@click.option("--timeout", default=None, type=int, help="Per-request HTTP timeout in seconds.")
+@click.option("--workers", default=None, type=int, help="Maximum concurrent HTTP workers.")
+@click.option("--include-prereleases", is_flag=True, help="Include prerelease versions as update candidates.")
+@click.option("--ignore", "ignored_pkgs", multiple=True, help="Package name to mark as ignored (repeatable).")
 @click.pass_context
 @tool_meta(read_only=True, affected_repos=("packages", "fstools"), agent_allowed=True)
-def pkg_check_updates_cmd(ctx: click.Context, group: str | None) -> None:
+def pkg_check_updates_cmd(
+    ctx: click.Context,
+    pkgnames: tuple[str, ...],
+    group: str | None,
+    as_json: bool,
+    timeout: int | None,
+    workers: int | None,
+    include_prereleases: bool,
+    ignored_pkgs: tuple[str, ...],
+) -> None:
     """Check upstream versions for packages."""
-    args = ["pkg", "check-updates", "--group", group] if group else ["pkg", "check-updates", "--all"]
+    args = ["pkg", "check-updates"]
+    if pkgnames:
+        args.extend(pkgnames)
+    elif group:
+        args.extend(["--group", group])
+    else:
+        args.append("--all")
+    if as_json:
+        args.append("--json")
+    if timeout is not None:
+        args.extend(["--timeout", str(timeout)])
+    if workers is not None:
+        args.extend(["--workers", str(workers)])
+    if include_prereleases:
+        args.append("--include-prereleases")
+    for pkg in ignored_pkgs:
+        args.extend(["--ignore", pkg])
     run_fstools_cmd(require_workspace(ctx).cfg, args)
 
 
 @pkg_group.command(name="audit")
 @click.argument("target", default="--all")
+@click.option("--group", default=None, help="Audit all packages in a specific group.")
+@click.option("--json", "as_json", is_flag=True, help="Emit structured JSON output.")
+@click.option(
+    "--min-severity",
+    type=click.Choice(["critical", "high", "medium", "low"], case_sensitive=False),
+    default=None,
+    help="Minimum CVE severity to report.",
+)
+@click.option("--only-fixed", is_flag=True, help="Only report CVEs that have a known fixed version.")
+@click.option("--ignore", "ignored_pkgs", multiple=True, help="Package name to ignore (repeatable).")
 @click.pass_context
 @tool_meta(read_only=True, affected_repos=("packages", "fstools"), agent_allowed=True)
-def pkg_audit_cmd(ctx: click.Context, target: str) -> None:
-    """Audit a package (or --all) against OSV security feeds."""
-    run_fstools_cmd(require_workspace(ctx).cfg, ["pkg", "audit", target])
+def pkg_audit_cmd(
+    ctx: click.Context,
+    target: str,
+    group: str | None,
+    as_json: bool,
+    min_severity: str | None,
+    only_fixed: bool,
+    ignored_pkgs: tuple[str, ...],
+) -> None:
+    """Audit packages for CVEs and missing checksums via fstools."""
+    args = ["pkg", "audit"]
+    if group:
+        args.extend(["--group", group])
+    else:
+        args.append(target)
+    if as_json:
+        args.append("--json")
+    if min_severity:
+        args.extend(["--min-severity", min_severity])
+    if only_fixed:
+        args.append("--only-fixed")
+    for pkg in ignored_pkgs:
+        args.extend(["--ignore", pkg])
+    run_fstools_cmd(require_workspace(ctx).cfg, args)
 
 
 @pkg_group.command(name="checksum")

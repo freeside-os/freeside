@@ -16,6 +16,8 @@ class ToolMeta:
     affected_repos: tuple[str, ...] = ()
     lock_scope: str | None = None
     agent_allowed: bool = True
+    auto_yes: bool = False
+    mcp_blocked: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -23,6 +25,8 @@ class ToolMeta:
             "affected_repos": list(self.affected_repos),
             "lock_scope": self.lock_scope,
             "agent_allowed": self.agent_allowed,
+            "auto_yes": self.auto_yes,
+            "mcp_blocked": self.mcp_blocked,
         }
 
 
@@ -32,6 +36,8 @@ def tool_meta(
     affected_repos: tuple[str, ...] = (),
     lock_scope: str | None = None,
     agent_allowed: bool = True,
+    auto_yes: bool = False,
+    mcp_blocked: bool = False,
 ) -> Callable[[Any], Any]:
     """Attach Wintermute/MCP introspection metadata to a Click command."""
 
@@ -40,6 +46,8 @@ def tool_meta(
         affected_repos=affected_repos,
         lock_scope=lock_scope,
         agent_allowed=agent_allowed,
+        auto_yes=auto_yes,
+        mcp_blocked=mcp_blocked,
     )
 
     def decorator(fn: Any) -> Any:

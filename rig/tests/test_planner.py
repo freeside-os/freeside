@@ -173,6 +173,18 @@ def test_force_triggers_rebuild_for_sandbox_and_live_iso_when_clean(tmp_path: Pa
     assert [(s.kind, s.target) for s in live_steps] == [("live_iso", "build/freeside-live.iso")]
 
 
+def test_plan_pkg_skip_sandbox_rebuild(tmp_path: Path):
+    cfg = _make_cfg(tmp_path)
+    graph = PackageGraph(groups={"curl": "base", "musl": "base"}, reverse_deps={})
+    status = _clean_status()
+    status["sandbox"] = {"state": "STALE", "reasons": ["curl changed"]}
+
+    steps = compute_plan(
+        "pkg", "curl", cfg=cfg, status=status, graph=graph, skip_sandbox_rebuild=True
+    )
+    assert [(s.kind, s.target) for s in steps] == [("package", "curl")]
+
+
 def _simulate_step(
     step_kind: str,
     step_target: str,

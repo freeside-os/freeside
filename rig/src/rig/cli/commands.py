@@ -107,6 +107,7 @@ def register_commands(main: click.Group) -> None:
     @click.option("--keep-sandbox", is_flag=True, help="Keep sandbox directory after package build.")
     @click.option("--force", is_flag=True, help="Force host-tool rebuild even if up to date.")
     @click.option("--skip-live-iso", is_flag=True, help="Rebuild all stale upstream artifacts without building the Live ISO.")
+    @click.option("--no-sandbox-rebuild", is_flag=True, help="Do not auto-plan a sandbox-root.tgz rebuild after building package(s).")
     @click.option("--dry-run", is_flag=True, help="Preview the minimal DAG rebuild plan without executing.")
     @click.option("-v", "--verbose", is_flag=True, help="Stream full build output instead of capturing.")
     @click.pass_context
@@ -115,6 +116,7 @@ def register_commands(main: click.Group) -> None:
         affected_repos=("straylight", "fstools", "installer", "packages"),
         lock_scope="pkg",
         agent_allowed=True,
+        auto_yes=True,
     )
     def build_cmd(
         ctx: click.Context,
@@ -125,6 +127,7 @@ def register_commands(main: click.Group) -> None:
         keep_sandbox: bool,
         force: bool,
         skip_live_iso: bool,
+        no_sandbox_rebuild: bool,
         dry_run: bool,
         verbose: bool,
     ) -> None:
@@ -143,6 +146,7 @@ def register_commands(main: click.Group) -> None:
             force=force,
             explicit=True,
             skip_live_iso=skip_live_iso,
+            skip_sandbox_rebuild=no_sandbox_rebuild,
         )
         effective_dry_run = dry_run or cli.dry_run
         if (
@@ -200,7 +204,12 @@ def register_commands(main: click.Group) -> None:
     @click.option("--dry-run", is_flag=True, help="Preview paths and sizes to be deleted without removing anything.")
     @click.option("-y", "--yes", is_flag=True, help="Skip confirmation prompt.")
     @click.pass_context
-    @tool_meta(read_only=False, affected_repos=("straylight", "fstools", "installer", "wintermute"), agent_allowed=False)
+    @tool_meta(
+        read_only=False,
+        affected_repos=("straylight", "fstools", "installer", "wintermute"),
+        agent_allowed=False,
+        mcp_blocked=True,
+    )
     def clean_cmd(
         ctx: click.Context,
         target: str,
@@ -306,7 +315,7 @@ def register_commands(main: click.Group) -> None:
         )
 
     @main.command(name="mcp")
-    @click.option("--include-all", is_flag=True, help="Expose commands marked agent_allowed=false as well.")
+    @click.option("--include-all", is_flag=True, help="Expose commands marked agent_allowed=false (always excludes mcp_blocked commands such as clean).")
     @click.option(
         "--allow-root",
         "allow_roots",
@@ -326,11 +335,12 @@ def register_commands(main: click.Group) -> None:
         """Multi-repository git operations."""
 
     @git_group.command(name="status")
+    @click.option("--json", "as_json", is_flag=True, help="Emit structured JSON output.")
     @click.pass_context
     @tool_meta(read_only=True, affected_repos=(), agent_allowed=True)
-    def git_status_cmd(ctx: click.Context) -> None:
+    def git_status_cmd(ctx: click.Context, as_json: bool) -> None:
         """List git status across workspace and all configured repos."""
-        git_status(require_workspace(ctx).cfg)
+        git_status(require_workspace(ctx).cfg, as_json=as_json)
 
     @git_group.command(name="diff")
     @click.pass_context

@@ -213,6 +213,7 @@ def compute_plan(
     force: bool = False,
     explicit: bool = True,
     skip_live_iso: bool = False,
+    skip_sandbox_rebuild: bool = False,
     expand_reverse_deps: Callable[[set[str]], set[str]] | None = None,
 ) -> list[PlanStep]:
     """Compute an ordered, deduplicated build plan for a resolved target."""
@@ -279,7 +280,7 @@ def compute_plan(
                     steps.append(pkg_step)
                 else:
                     steps.append(pkg_step)
-                    if dirty.sandbox_dirty:
+                    if dirty.sandbox_dirty and not skip_sandbox_rebuild:
                         steps.append(
                             PlanStep(
                                 kind="sandbox",
@@ -288,7 +289,7 @@ def compute_plan(
                                 requires_confirm=True,
                             )
                         )
-            elif dirty.sandbox_dirty:
+            elif dirty.sandbox_dirty and not skip_sandbox_rebuild:
                 steps.append(
                     PlanStep(
                         kind="sandbox",
@@ -339,7 +340,7 @@ def compute_plan(
                     requires_confirm=not explicit,
                 )
             )
-            if not sandbox_missing and dirty.sandbox_dirty:
+            if not sandbox_missing and dirty.sandbox_dirty and not skip_sandbox_rebuild:
                 steps.append(
                     PlanStep(
                         kind="sandbox",
@@ -350,7 +351,7 @@ def compute_plan(
                 )
             return _dedupe_steps(steps)
 
-        if dirty.sandbox_dirty:
+        if dirty.sandbox_dirty and not skip_sandbox_rebuild:
             for grp, bad in dirty.sandbox_input_groups.items():
                 steps.append(_group_step(grp, bad))
             steps.append(

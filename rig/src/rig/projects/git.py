@@ -84,26 +84,128 @@ def _parse_branch_header(header: str) -> str:
     return f"{branch} {' '.join(arrows)}".strip()
 
 
-def git_status(cfg: RigConfig) -> None:
+def _parse_porcelain_entry(
+    label: str,
+    rel_path: str,
+    is_root: bool,
+    status_out: str,
+    head_sha: str,
+    error: str | None = None,
+) -> dict[str, Any]:
+    lines = status_out.splitlines()
+    raw_branch = "unknown"
+    branch = "unknown"
+    tracking = ""
+    ahead = 0
+    behind = 0
+
+    if lines and lines[0].startswith("## "):
+        header = lines[0][3:].strip()
+        raw_branch = _parse_branch_header(lines[0])
+        if header.startswith("No commits yet on "):
+            branch = header[len("No commits yet on ") :]
+        elif "..." in header:
+            branch_part, rest = header.split("...", 1)
+            branch = branch_part.strip()
+            tracking = rest.strip()
+        else:
+            branch = header.split(" ", 1)[0].strip()
+        if m_a := _AHEAD_RE.search(header):
+            ahead = int(m_a.group(1))
+        if m_b := _BEHIND_RE.search(header):
+            behind = int(m_b.group(1))
+        files = lines[1:]
+    else:
+        files = lines
+
+    staged_count = 0
+    modified_count = 0
+    untracked_count = 0
+    changed_files: list[dict[str, str]] = []
+    for line in files:
+        if len(line) < 4:
+            continue
+        xy = line[:2]
+        fpath = line[3:]
+        if xy == "??":
+            untracked_count += 1
+        else:
+            if xy[0] not in (" ", "?"):
+                staged_count += 1
+            if xy[1] not in (" ", "?"):
+                modified_count += 1
+        if len(changed_files) < 50:
+            changed_files.append({"status": xy.strip() or "?", "path": fpath})
+
+    total_changes = len(files)
+    return {
+        "label": label,
+        "name": label,
+        "rel_path": rel_path,
+        "is_root": is_root,
+        "branch": raw_branch,
+        "branch_name": branch,
+        "tracking": tracking,
+        "ahead": ahead,
+        "behind": behind,
+        "head_sha": head_sha.strip(),
+        "clean": total_changes == 0,
+        "dirty": total_changes > 0,
+        "staged_count": staged_count,
+        "modified_count": modified_count,
+        "untracked_count": untracked_count,
+        "total_changes": total_changes,
+        "files": files,
+        "changed_files": changed_files,
+        "error": error,
+    }
+
+
+def git_status(cfg: RigConfig, *, as_json: bool = False) -> None:
+    import json
+
     entries: list[dict[str, Any]] = []
     for label, rdir in _iter_git_repos(cfg):
-        res = subprocess.run(
-            ["git", "-C", str(rdir), "status", "--porcelain=v1", "-b"],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        lines = res.stdout.splitlines()
-        branch = _parse_branch_header(lines[0]) if lines else "unknown"
-        files = lines[1:] if len(lines) > 1 else []
-        entries.append(
-            {
-                "label": label,
-                "branch": branch,
-                "clean": len(files) == 0,
-                "files": files,
-            }
-        )
+        is_root = rdir.resolve() == cfg.workspace_root.resolve()
+        rel_path = "." if is_root else label
+        display_name = (cfg.workspace_root.name or "workspace") if is_root else label
+        try:
+            res = subprocess.run(
+                ["git", "-C", str(rdir), "status", "--porcelain=v1", "-b"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            sha_res = subprocess.run(
+                ["git", "-C", str(rdir), "rev-parse", "--short", "HEAD"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            err = res.stderr.strip() if res.returncode != 0 else None
+            sha = sha_res.stdout.strip() if sha_res.returncode == 0 else ""
+            entry = _parse_porcelain_entry(
+                label,
+                rel_path,
+                is_root,
+                res.stdout,
+                sha,
+                error=err,
+            )
+            if as_json:
+                entry["name"] = display_name
+                entry["branch"] = entry["branch_name"]
+            entries.append(entry)
+        except OSError as exc:
+            entry = _parse_porcelain_entry(label, rel_path, is_root, "", "", error=str(exc))
+            if as_json:
+                entry["name"] = display_name
+                entry["branch"] = entry["branch_name"]
+            entries.append(entry)
+
+    if as_json:
+        print(json.dumps({"repos": entries}, indent=2))
+        return
     render_git_status(entries)
 
 

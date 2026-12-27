@@ -452,6 +452,8 @@ def test_mcp_tool_registry_flags(tmp_path: Path):
     assert by_id["status"]["read_only"] is True
     assert by_id["utils pkg verify"]["read_only"] is True
     assert by_id["build"]["lock_scope"] == "pkg"
+    assert by_id["build"]["auto_yes"] is True
+    assert by_id["build"]["mcp_blocked"] is False
     build_params = {p["name"] for p in by_id["build"]["parameters"]}
     assert "no_tests" not in build_params
     assert "dry_run" in build_params
@@ -459,6 +461,8 @@ def test_mcp_tool_registry_flags(tmp_path: Path):
     assert by_id["run"]["agent_allowed"] is False
     assert by_id["shell"]["agent_allowed"] is False
     assert by_id["clean"]["agent_allowed"] is False
+    assert by_id["clean"]["mcp_blocked"] is True
+    assert by_id["utils disk update-uki"]["auto_yes"] is False
     assert by_id["git tag"]["agent_allowed"] is False
     assert by_id["utils workspace init"]["agent_allowed"] is False
     assert by_id["utils registry generate"]["agent_allowed"] is True

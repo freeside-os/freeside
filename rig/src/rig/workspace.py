@@ -133,6 +133,7 @@ class Workspace:
         force: bool = False,
         explicit: bool = True,
         skip_live_iso: bool = False,
+        skip_sandbox_rebuild: bool = False,
     ) -> list[PlanStep]:
         kind, val = self.resolve_build_target(
             target, pkg=pkg, pkg_group=pkg_group, dependents=dependents
@@ -163,6 +164,7 @@ class Workspace:
             force=force,
             explicit=explicit,
             skip_live_iso=skip_live_iso,
+            skip_sandbox_rebuild=skip_sandbox_rebuild,
             expand_reverse_deps=self._expand_reverse_dependents,
         )
 
