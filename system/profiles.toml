@@ -12,5 +12,5 @@ packages = []
 [profiles.dev]
 description = "Self-hosting Freeside development workstation"
 inherits = "server"
-groups = ["builder"]
-packages = []
+groups = []
+packages = ["llvm", "mise"]

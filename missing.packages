@@ -1,15 +1,3 @@
-# todos
-# - remove all man pages (replace with something else like `tealdeer` - https://docs.tealdeer.org/).
-# - straylight-registry: package scanning on upload
-# - snapshots / temporary (for OS development - point to local repo)
-# - rig utils disk: missing create/reset disk
-# - registry as a different package
-# - registry ui?
-#
-# - straylight/freesidectl reset (/etc factory reset - either package or all)
-# - generation management: should it be on freesidectl?
-# - generation: give generations names
-
 # system
 
 fwupd
@@ -40,4 +28,3 @@ fd
 fzf
 
 kitty
-
