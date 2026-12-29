@@ -113,9 +113,7 @@ def register_commands(main: click.Group) -> None:
 
         group = group_opt or group_arg
         status = ws.evaluate_status(group=group)
-        excluded_groups = set(ws.cfg.workspace.exclude_groups)
-        if ws.cfg.live.skip_live_iso:
-            excluded_groups.add("live-image")
+        excluded_groups = ws.cfg.effective_exclude_groups()
         if group is None:
             pkg_groups = ws._load_package_groups()
             pkg_status = status["packages"]
@@ -207,6 +205,7 @@ def register_commands(main: click.Group) -> None:
     @click.option("--pkg", "pkg_name", default=None, help="Build a specific OS package inside the sandbox.")
     @click.option("--pkg-group", "pkg_group", default=None, help="Build all OS packages in a group.")
     @click.option("--dependents", default=None, help="Build all OS packages depending on PKG.")
+    @click.option("--outdated", is_flag=True, help="Rebuild all stale/missing packages (respecting excluded groups).")
     @click.option("--keep-sandbox", is_flag=True, help="Keep sandbox directory after package build.")
     @click.option("--force", is_flag=True, help="Force host-tool rebuild even if up to date.")
     @click.option(
@@ -231,6 +230,7 @@ def register_commands(main: click.Group) -> None:
         pkg_name: str | None,
         pkg_group: str | None,
         dependents: str | None,
+        outdated: bool,
         keep_sandbox: bool,
         force: bool,
         skip_live_iso: bool | None,
@@ -238,11 +238,11 @@ def register_commands(main: click.Group) -> None:
         dry_run: bool,
         verbose: bool,
     ) -> None:
-        """Build any target: all, tools, sandbox, live-iso, stale, <tool>, --pkg <name>, or --pkg-group <group>."""
+        """Build any target: all, tools, sandbox, live-iso, <tool>, --pkg <name>, --pkg-group <group>, or --outdated."""
         cli = cli_ctx(ctx)
         ws = require_workspace(ctx)
         kind, _ = ws.resolve_build_target(
-            target, pkg=pkg_name, pkg_group=pkg_group, dependents=dependents
+            target, pkg=pkg_name, pkg_group=pkg_group, dependents=dependents, outdated=outdated
         )
 
         if skip_live_iso is None:
@@ -255,6 +255,7 @@ def register_commands(main: click.Group) -> None:
             pkg=pkg_name,
             pkg_group=pkg_group,
             dependents=dependents,
+            outdated=outdated,
             force=force,
             explicit=True,
             skip_live_iso=effective_skip_live_iso,

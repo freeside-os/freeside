@@ -154,24 +154,33 @@ def test_build_plan_stale_and_dependents_clean_step_kinds(tmp_path: Path):
     }
     with (
         patch.object(ws, "evaluate_status", return_value=fake_status),
-        patch.object(ws, "_load_package_groups", return_value={}),
+        patch.object(
+            ws,
+            "_load_package_groups",
+            return_value={"freeside-installer": "live-image", "podman-compose": "server"},
+        ),
     ):
-        stale_steps = ws.plan("stale", explicit=True)
+        outdated_steps = ws.plan(outdated=True, explicit=True)
         dep_steps = ws.plan(dependents="openssl", explicit=True)
 
-    assert [(s.kind, s.target, s.requires_confirm) for s in stale_steps] == [
-        ("packages", "freeside-installer, podman-compose", False),
+    assert [(s.kind, s.target, s.requires_confirm) for s in outdated_steps] == [
+        ("package_group", "live-image", True),
+        ("package_group", "server", True),
     ]
-    assert "2 stale/missing" in stale_steps[0].reason
-    assert "stale" not in stale_steps[0].target
 
-    fake_status["packages"]["missing"] = ["a", "b", "c", "d"]
+    # Respects excluded groups via skip_live_iso and [workspace].exclude_groups.
     with (
         patch.object(ws, "evaluate_status", return_value=fake_status),
-        patch.object(ws, "_load_package_groups", return_value={}),
+        patch.object(
+            ws,
+            "_load_package_groups",
+            return_value={"freeside-installer": "live-image", "podman-compose": "server"},
+        ),
     ):
-        many_steps = ws.plan("stale", explicit=True)
-    assert many_steps[0].target == "a, b, c (+2 more)"
+        skipped_steps = ws.plan(outdated=True, skip_live_iso=True, explicit=True)
+    assert [(s.kind, s.target, s.requires_confirm) for s in skipped_steps] == [
+        ("package_group", "server", True),
+    ]
 
     assert [(s.kind, s.target, s.requires_confirm) for s in dep_steps] == [
         ("dependents", "openssl", False),
@@ -179,7 +188,7 @@ def test_build_plan_stale_and_dependents_clean_step_kinds(tmp_path: Path):
     assert "--dependents" not in dep_steps[0].target
 
 
-def test_build_plan_stale_runs_packages_before_stale_sandbox(tmp_path: Path):
+def test_build_plan_outdated_runs_packages_before_stale_sandbox(tmp_path: Path):
     cfg = _make_cfg(tmp_path)
     ws = Workspace(cfg)
     fake_status = {
@@ -196,10 +205,11 @@ def test_build_plan_stale_runs_packages_before_stale_sandbox(tmp_path: Path):
         patch.object(ws, "evaluate_status", return_value=fake_status),
         patch.object(ws, "_load_package_groups", return_value={"musl": "base", "jq": "server"}),
     ):
-        steps = ws.plan("stale", explicit=True)
+        steps = ws.plan(outdated=True, explicit=True)
 
     assert [(s.kind, s.target, s.requires_confirm) for s in steps] == [
-        ("packages", "jq, musl", False),
+        ("package_group", "base", True),
+        ("package_group", "server", True),
         ("sandbox", "sandbox-root.tgz", True),
     ]
 
@@ -482,13 +492,15 @@ def test_resolve_build_target_and_default_all_ci(tmp_path: Path):
     assert ws.resolve_build_target("sandbox") == ("sandbox", "sandbox")
     assert ws.resolve_build_target("live") == ("live-iso", "live-iso")
     assert ws.resolve_build_target("live-iso") == ("live-iso", "live-iso")
-    assert ws.resolve_build_target("stale") == ("stale", "stale")
+    assert ws.resolve_build_target(None, outdated=True) == ("outdated", "outdated")
     assert ws.resolve_build_target("straylight") == ("tool", "straylight")
     assert ws.resolve_build_target(None, pkg="zlib") == ("pkg", "zlib")
     assert ws.resolve_build_target(None, pkg="straylight") == ("pkg", "straylight")
     assert ws.resolve_build_target(None, pkg_group="base") == ("group", "base")
     assert ws.resolve_build_target(None, dependents="openssl") == ("dependents", "openssl")
 
+    with pytest.raises(ValueError):
+        ws.resolve_build_target("stale")
     with pytest.raises(ValueError):
         ws.resolve_build_target("nonexistent")
     with pytest.raises(ValueError):

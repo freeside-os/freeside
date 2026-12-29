@@ -247,28 +247,36 @@ def compute_plan(
             )
         return _dedupe_steps(steps)
 
-    if kind in ("pkg", "group", "dependents", "stale"):
+    if kind in ("pkg", "group", "dependents", "outdated"):
         dirty = _propagate_dirty(
             cfg, status, graph, PKG_HOST_TOOLS, expand_reverse_deps=expand_reverse_deps
         )
         steps = list(dirty.host_steps)
         sandbox_missing = status.get("sandbox", {}).get("state") == "MISSING"
 
-        if kind == "stale":
-            if dirty.stale_pkgs:
-                stale_sorted = sorted(dirty.stale_pkgs)
-                target_label = ", ".join(stale_sorted[:3])
-                if len(stale_sorted) > 3:
-                    target_label += f" (+{len(stale_sorted) - 3} more)"
-                pkg_step = PlanStep(
-                    kind="packages",
-                    target=target_label,
-                    reason=f"{len(stale_sorted)} stale/missing package(s)",
-                    requires_confirm=not explicit,
-                )
+        if kind == "outdated":
+            excluded = cfg.effective_exclude_groups(skip_live_iso=skip_live_iso)
+            outdated_by_group: dict[str, set[str]] = {}
+            for pkg_name in dirty.stale_pkgs:
+                grp = graph.groups.get(pkg_name, "ungrouped")
+                if grp in excluded:
+                    continue
+                outdated_by_group.setdefault(grp, set()).add(pkg_name)
+
+            group_order = ("base", "builder", "linux", "system", "live-image", "server", "extra")
+            ordered_outdated = sorted(
+                outdated_by_group.keys(),
+                key=lambda g: (group_order.index(g) if g in group_order else len(group_order), g),
+            )
+            sandbox_steps_list = [
+                _group_step(g, sorted(outdated_by_group[g])) for g in ordered_outdated if g in SANDBOX_GROUPS
+            ]
+            other_steps_list = [
+                _group_step(g, sorted(outdated_by_group[g])) for g in ordered_outdated if g not in SANDBOX_GROUPS
+            ]
+            if ordered_outdated:
                 if sandbox_missing:
-                    for grp, bad in dirty.sandbox_input_groups.items():
-                        steps.append(_group_step(grp, bad))
+                    steps.extend(sandbox_steps_list)
                     steps.append(
                         PlanStep(
                             kind="sandbox",
@@ -277,9 +285,10 @@ def compute_plan(
                             requires_confirm=True,
                         )
                     )
-                    steps.append(pkg_step)
+                    steps.extend(other_steps_list)
                 else:
-                    steps.append(pkg_step)
+                    steps.extend(sandbox_steps_list)
+                    steps.extend(other_steps_list)
                     if dirty.sandbox_dirty and not skip_sandbox_rebuild:
                         steps.append(
                             PlanStep(
@@ -400,11 +409,12 @@ def compute_plan(
     need_live = dirty.live_dirty or force
     need_sandbox = dirty.sandbox_dirty and (need_live or kind == "all")
 
-    excluded_groups: set[str] = set()
     if kind == "all":
-        excluded_groups.update(cfg.workspace.exclude_groups)
-    if skip_live_iso:
-        excluded_groups.add("live-image")
+        excluded_groups = set(cfg.effective_exclude_groups(skip_live_iso=skip_live_iso))
+    elif skip_live_iso:
+        excluded_groups = {"live-image"}
+    else:
+        excluded_groups = set()
 
     planned_groups: set[str] = set()
     if need_sandbox:

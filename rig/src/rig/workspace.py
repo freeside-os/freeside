@@ -86,21 +86,24 @@ class Workspace:
         pkg: str | None = None,
         pkg_group: str | None = None,
         dependents: str | None = None,
+        outdated: bool = False,
     ) -> tuple[str, str]:
-        pkg_flags = sum(bool(x) for x in (pkg, pkg_group, dependents))
+        pkg_flags = sum(bool(x) for x in (pkg, pkg_group, dependents, outdated))
         if pkg_flags > 1:
-            raise ValueError("Specify at most one of --pkg, --pkg-group, or --dependents.")
+            raise ValueError("Specify at most one of --pkg, --pkg-group, --dependents, or --outdated.")
         if pkg_flags and target is not None:
-            raise ValueError("Cannot combine a positional target with --pkg, --pkg-group, or --dependents.")
+            raise ValueError("Cannot combine a positional target with --pkg, --pkg-group, --dependents, or --outdated.")
         if pkg:
             return ("pkg", pkg)
         if pkg_group:
             return ("group", pkg_group)
         if dependents:
             return ("dependents", dependents)
+        if outdated:
+            return ("outdated", "outdated")
 
         raw = (target or "all").strip()
-        if raw in ("all", "tools", "sandbox", "stale"):
+        if raw in ("all", "tools", "sandbox"):
             return (raw, raw)
         if raw in ("live", "live-iso"):
             return ("live-iso", "live-iso")
@@ -110,8 +113,8 @@ class Workspace:
             return ("tool", raw)
 
         raise ValueError(
-            f"Unknown build target {raw!r}. Expected: all, tools, sandbox, live-iso, stale, "
-            f"a host tool ({', '.join(buildable_names)}), or --pkg / --pkg-group / --dependents."
+            f"Unknown build target {raw!r}. Expected: all, tools, sandbox, live-iso, "
+            f"a host tool ({', '.join(buildable_names)}), or --pkg / --pkg-group / --dependents / --outdated."
         )
 
     def _load_package_groups(self) -> dict[str, str]:
@@ -129,13 +132,14 @@ class Workspace:
         pkg: str | None = None,
         pkg_group: str | None = None,
         dependents: str | None = None,
+        outdated: bool = False,
         force: bool = False,
         explicit: bool = True,
         skip_live_iso: bool = False,
         skip_sandbox_rebuild: bool = False,
     ) -> list[PlanStep]:
         kind, val = self.resolve_build_target(
-            target, pkg=pkg, pkg_group=pkg_group, dependents=dependents
+            target, pkg=pkg, pkg_group=pkg_group, dependents=dependents, outdated=outdated
         )
 
         if kind in ("tools", "tool"):
@@ -173,7 +177,7 @@ class Workspace:
         if step.kind == "package":
             return f"rig build --pkg {step.target}"
         if step.kind == "packages":
-            return "rig build stale"
+            return "rig build --outdated"
         if step.kind == "dependents":
             return f"rig build --dependents {step.target}"
         if step.kind == "package_group":

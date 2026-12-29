@@ -105,6 +105,13 @@ class RigConfig:
     def repo_dir(self, name: str) -> Path:
         return self.workspace_root / self.repos[name].path
 
+    def effective_exclude_groups(self, *, skip_live_iso: bool | None = None) -> frozenset[str]:
+        skip = self.live.skip_live_iso if skip_live_iso is None else skip_live_iso
+        groups = set(self.workspace.exclude_groups)
+        if skip:
+            groups.add("live-image")
+        return frozenset(groups)
+
     def straylight_env_overrides(self) -> dict[str, str]:
         return {
             "STRAYLIGHT_PACKAGES_ROOT": str(self.packages_dir),

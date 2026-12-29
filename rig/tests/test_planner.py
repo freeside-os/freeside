@@ -255,7 +255,7 @@ def _simulate_step(
         ("live-iso", "live-iso", lambda s: s["packages"].__setitem__("stale", [("musl", "changed")])),
         ("all", "all", lambda s: s["packages"].__setitem__("stale", [("llvm", "changed")])),
         ("sandbox", "sandbox", lambda s: s.__setitem__("sandbox", {"state": "MISSING", "reasons": ["missing"]})),
-        ("stale", "stale", lambda s: s["packages"].__setitem__("stale", [("systemd", "changed"), ("musl", "changed")])),
+        ("outdated", "outdated", lambda s: s["packages"].__setitem__("stale", [("systemd", "changed"), ("musl", "changed")])),
     ],
 )
 def test_compute_plan_converges_to_empty_after_execution(
