@@ -9,10 +9,22 @@ _.path = "rig/.venv/bin{% if (config_root ~ '/wintermute') is dir %}:wintermute/
 
 [hooks]
 enter = """
+_uv_sync() {
+  if [ -z "${CC:-}" ] && ! command -v musl-clang >/dev/null 2>&1 && ldd --version 2>&1 | grep -qi musl; then
+    if command -v clang >/dev/null 2>&1; then
+      CC=clang uv sync "$@"
+      return
+    elif command -v cc >/dev/null 2>&1; then
+      CC=cc uv sync "$@"
+      return
+    fi
+  fi
+  uv sync "$@"
+}
 if [ -d rig ] && [ ! -x rig/.venv/bin/rig ]; then
-  uv sync --project rig --all-groups --quiet
+  _uv_sync --project rig --all-groups --quiet
 fi
 if [ -d wintermute ] && [ ! -x wintermute/.venv/bin/wintermute ]; then
-  uv sync --project wintermute --all-groups --quiet
+  _uv_sync --project wintermute --all-groups --quiet
 fi
 """
