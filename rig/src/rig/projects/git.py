@@ -14,9 +14,26 @@ from rig.projects.base import Project
 from rig.projects.registry import ProjectRegistry
 
 
-def _iter_git_repos(cfg: RigConfig) -> list[tuple[str, Path]]:
-    out: list[tuple[str, Path]] = [("workspace", cfg.workspace_root)]
+def _iter_git_repos(cfg: RigConfig, repo: str | None = None) -> list[tuple[str, Path]]:
     registry = ProjectRegistry(cfg)
+    if repo is not None:
+        if repo in ("workspace", "."):
+            return [("workspace", cfg.workspace_root)]
+        for proj in registry.all():
+            if repo in (proj.name, proj.repo_cfg.path, proj.repo_cfg.repo):
+                if not proj.repo_dir.exists():
+                    raise FileNotFoundError(f"Repository directory does not exist: {proj.repo_dir}")
+                if not (proj.repo_dir / ".git").exists():
+                    raise RuntimeError(
+                        f"Repository {repo!r} is not a git repository: {proj.repo_dir}"
+                    )
+                return [(proj.repo_cfg.path, proj.repo_dir)]
+        if repo == cfg.workspace_root.name:
+            return [("workspace", cfg.workspace_root)]
+        available = ["workspace", *(p.name for p in registry.all())]
+        raise ValueError(f"Unknown repository {repo!r}. Expected one of: {', '.join(available)}")
+
+    out: list[tuple[str, Path]] = [("workspace", cfg.workspace_root)]
     for proj in registry.all():
         if (proj.repo_dir / ".git").exists():
             out.append((proj.repo_cfg.path, proj.repo_dir))
@@ -161,11 +178,11 @@ def _parse_porcelain_entry(
     }
 
 
-def git_status(cfg: RigConfig, *, as_json: bool = False) -> None:
+def git_status(cfg: RigConfig, *, as_json: bool = False, repo: str | None = None) -> None:
     import json
 
     entries: list[dict[str, Any]] = []
-    for label, rdir in _iter_git_repos(cfg):
+    for label, rdir in _iter_git_repos(cfg, repo=repo):
         is_root = rdir.resolve() == cfg.workspace_root.resolve()
         rel_path = "." if is_root else label
         display_name = (cfg.workspace_root.name or "workspace") if is_root else label
@@ -209,8 +226,8 @@ def git_status(cfg: RigConfig, *, as_json: bool = False) -> None:
     render_git_status(entries)
 
 
-def git_diff(cfg: RigConfig) -> None:
-    repos = _iter_git_repos(cfg)
+def git_diff(cfg: RigConfig, *, repo: str | None = None, no_pager: bool = False) -> None:
+    repos = _iter_git_repos(cfg, repo=repo)
     color_flag = "--color=always" if sys.stdout.isatty() else "--color=never"
     diffs: list[tuple[str, str, str]] = []
     for label, rdir in repos:
@@ -228,11 +245,11 @@ def git_diff(cfg: RigConfig) -> None:
         ).stdout
         if stat.strip() or patch.strip():
             diffs.append((label, stat, patch))
-    render_git_diff(diffs, total_repos=len(repos))
+    render_git_diff(diffs, total_repos=len(repos), pager=not no_pager)
 
 
-def git_pull(cfg: RigConfig, *, verbose: bool = False) -> None:
-    repos = _iter_git_repos(cfg)
+def git_pull(cfg: RigConfig, *, verbose: bool = False, repo: str | None = None) -> None:
+    repos = _iter_git_repos(cfg, repo=repo)
     with StepRunner(
         title="Git Pull",
         total=len(repos),
@@ -248,12 +265,12 @@ def git_pull(cfg: RigConfig, *, verbose: bool = False) -> None:
                 )
                 return "already up to date" if "Already up to date." in out else "updated"
 
-            runner.run_step(label, _pull, rerun_hint="rig git pull")
+            runner.run_step(label, _pull, rerun_hint=f"rig git pull {label}")
     runner.raise_on_failure()
 
 
-def git_tag(cfg: RigConfig, tag_name: str) -> None:
-    repos = _iter_git_repos(cfg)
+def git_tag(cfg: RigConfig, tag_name: str, *, repo: str | None = None) -> None:
+    repos = _iter_git_repos(cfg, repo=repo)
     for label, rdir in repos:
         res = subprocess.run(
             ["git", "-C", str(rdir), "status", "--porcelain"],

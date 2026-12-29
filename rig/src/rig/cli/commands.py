@@ -342,33 +342,38 @@ def register_commands(main: click.Group) -> None:
         """Multi-repository git operations."""
 
     @git_group.command(name="status")
+    @click.argument("repo", required=False)
     @click.option("--json", "as_json", is_flag=True, help="Emit structured JSON output.")
     @click.pass_context
     @tool_meta(read_only=True, affected_repos=(), agent_allowed=True)
-    def git_status_cmd(ctx: click.Context, as_json: bool) -> None:
-        """List git status across workspace and all configured repos."""
-        git_status(require_workspace(ctx).cfg, as_json=as_json)
+    def git_status_cmd(ctx: click.Context, repo: str | None, as_json: bool) -> None:
+        """List git status across workspace and configured repos, or a single repo."""
+        git_status(require_workspace(ctx).cfg, as_json=as_json, repo=repo)
 
     @git_group.command(name="diff")
+    @click.argument("repo", required=False)
+    @click.option("--no-pager", is_flag=True, help="Disable paging of diff output on interactive terminals.")
     @click.pass_context
     @tool_meta(read_only=True, affected_repos=(), agent_allowed=True)
-    def git_diff_cmd(ctx: click.Context) -> None:
-        """Show git diff across workspace and all configured repos."""
-        git_diff(require_workspace(ctx).cfg)
+    def git_diff_cmd(ctx: click.Context, repo: str | None, no_pager: bool) -> None:
+        """Show git diff across workspace and configured repos, or a single repo."""
+        git_diff(require_workspace(ctx).cfg, repo=repo, no_pager=no_pager)
 
     @git_group.command(name="pull")
+    @click.argument("repo", required=False)
     @click.option("-v", "--verbose", is_flag=True, help="Stream full git pull output.")
     @click.pass_context
     @tool_meta(read_only=False, affected_repos=(), agent_allowed=False)
-    def git_pull_cmd(ctx: click.Context, verbose: bool) -> None:
-        """Fast-forward pull across workspace and all configured repos."""
+    def git_pull_cmd(ctx: click.Context, repo: str | None, verbose: bool) -> None:
+        """Fast-forward pull across workspace and configured repos, or a single repo."""
         cli = cli_ctx(ctx)
-        git_pull(require_workspace(ctx).cfg, verbose=verbose or cli.verbose)
+        git_pull(require_workspace(ctx).cfg, verbose=verbose or cli.verbose, repo=repo)
 
     @git_group.command(name="tag")
     @click.argument("tag_name")
+    @click.argument("repo", required=False)
     @click.pass_context
     @tool_meta(read_only=False, affected_repos=(), agent_allowed=False)
-    def git_tag_cmd(ctx: click.Context, tag_name: str) -> None:
-        """Create and push a git tag across all clean repos."""
-        git_tag(require_workspace(ctx).cfg, tag_name)
+    def git_tag_cmd(ctx: click.Context, tag_name: str, repo: str | None) -> None:
+        """Create and push a git tag across all clean repos, or a single repo."""
+        git_tag(require_workspace(ctx).cfg, tag_name, repo=repo)

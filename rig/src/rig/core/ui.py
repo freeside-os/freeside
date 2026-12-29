@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import io
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -589,20 +591,95 @@ def render_git_status(
             con.print(f"  [dim]{line}[/dim]")
 
 
+def _write_via_pager(text: str) -> bool:
+    """Pipe ANSI-colored text through GIT_PAGER / PAGER / `less -FRX`. Returns True if paged."""
+    env = os.environ.copy()
+    env.setdefault("LESS", "FRX")
+
+    pager_env = os.environ.get("GIT_PAGER") or os.environ.get("PAGER")
+    try:
+        if pager_env is not None:
+            pager_cmd = pager_env.strip()
+            if not pager_cmd or pager_cmd == "cat":
+                return False
+            proc = subprocess.Popen(
+                pager_cmd,
+                shell=True,
+                stdin=subprocess.PIPE,
+                text=True,
+                env=env,
+            )
+        else:
+            less_bin = shutil.which("less")
+            if not less_bin:
+                return False
+            proc = subprocess.Popen(
+                [less_bin, "-FRX"],
+                stdin=subprocess.PIPE,
+                text=True,
+                env=env,
+            )
+    except OSError:
+        return False
+
+    try:
+        proc.communicate(input=text)
+    except (BrokenPipeError, KeyboardInterrupt):
+        pass
+    return True
+
+
 def render_git_diff(
     diffs: list[tuple[str, str, str]],
     total_repos: int,
     *,
     is_tty: bool | None = None,
     console: Console | None = None,
+    pager: bool = True,
 ) -> None:
     """Render non-empty multi-repo diffs with Rich rules on TTY or plain headers on non-TTY."""
     tty, con = _ui_console(is_tty, console)
     if not diffs:
+        msg = (
+            "Working tree clean."
+            if total_repos == 1
+            else f"Working tree clean across all {total_repos} repositories."
+        )
         if tty:
-            con.print(f"[green]✓[/green] Working tree clean across all {total_repos} repositories.")
+            con.print(f"[green]✓[/green] {msg}")
         else:
-            click.echo(f"Working tree clean across all {total_repos} repositories.")
+            click.echo(msg)
+        return
+
+    use_pager = (
+        tty
+        and pager
+        and console is None
+        and os.environ.get("RIG_NON_INTERACTIVE") != "1"
+        and not os.environ.get("CI")
+    )
+    if use_pager:
+        buf = io.StringIO()
+        buf_con = Console(
+            file=buf,
+            force_terminal=True,
+            color_system=con.color_system or "truecolor",
+            width=con.width,
+            highlight=False,
+        )
+        for idx, (label, stat_text, diff_text) in enumerate(diffs):
+            if idx > 0:
+                buf_con.print()
+            buf_con.print(Rule(f"[bold cyan]{label}[/bold cyan]", align="left"))
+            if stat_text.strip():
+                buf.write(stat_text)
+            if diff_text.strip():
+                buf.write(diff_text)
+        rendered = buf.getvalue()
+        if _write_via_pager(rendered):
+            return
+        sys.stdout.write(rendered)
+        sys.stdout.flush()
         return
 
     for idx, (label, stat_text, diff_text) in enumerate(diffs):

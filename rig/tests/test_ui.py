@@ -240,3 +240,94 @@ def test_write_failure_log_falls_back_on_permission_error(tmp_path: Path, monkey
     assert fallback_path.parent == Path(tempfile.gettempdir()) / "rig-logs"
     assert fallback_path.read_text(encoding="utf-8") == "err output"
     fallback_path.unlink(missing_ok=True)
+
+
+def test_render_git_diff_uses_pager_with_colors_on_tty(monkeypatch):
+    from unittest.mock import MagicMock
+
+    monkeypatch.delenv("GIT_PAGER", raising=False)
+    monkeypatch.delenv("PAGER", raising=False)
+    monkeypatch.delenv("RIG_NON_INTERACTIVE", raising=False)
+    monkeypatch.delenv("CI", raising=False)
+
+    popen_calls = []
+
+    class FakeProc:
+        def __init__(self, args, **kwargs):
+            popen_calls.append((args, kwargs))
+            self.communicated = None
+
+        def communicate(self, input=None):
+            self.communicated = input
+            return ("", "")
+
+    monkeypatch.setattr("rig.core.ui.shutil.which", lambda name: "/usr/bin/less" if name == "less" else None)
+    monkeypatch.setattr("rig.core.ui.subprocess.Popen", FakeProc)
+
+    render_git_diff(
+        [("rig", " 1 file changed\n", "\x1b[32m+new\x1b[m\n")],
+        total_repos=1,
+        is_tty=True,
+    )
+    assert len(popen_calls) == 1
+    args, kwargs = popen_calls[0]
+    assert args == ["/usr/bin/less", "-FRX"]
+    assert kwargs["env"]["LESS"] == "FRX"
+
+
+def test_render_git_diff_respects_git_pager_and_fallbacks(monkeypatch, capsys):
+    monkeypatch.delenv("RIG_NON_INTERACTIVE", raising=False)
+    monkeypatch.delenv("CI", raising=False)
+
+    captured = []
+
+    class FakeProc:
+        def __init__(self, args, **kwargs):
+            captured.append((args, kwargs))
+
+        def communicate(self, input=None):
+            captured.append(("input", input))
+            return ("", "")
+
+    monkeypatch.setattr("rig.core.ui.subprocess.Popen", FakeProc)
+
+    # 1. Custom GIT_PAGER passes ANSI-colored output to shell command
+    monkeypatch.setenv("GIT_PAGER", "delta --paging=always")
+    render_git_diff([("docs", " 1 file\n", "\x1b[32m+ok\x1b[m\n")], total_repos=1, is_tty=True)
+    assert captured[0][0] == "delta --paging=always"
+    assert captured[0][1]["shell"] is True
+    assert "\x1b[" in captured[1][1]
+    assert "\x1b[32m+ok\x1b[m" in captured[1][1]
+
+    # 2. GIT_PAGER=cat bypasses pager and writes to stdout
+    captured.clear()
+    monkeypatch.setenv("GIT_PAGER", "cat")
+    render_git_diff([("docs", " 1 file\n", "+ok\n")], total_repos=1, is_tty=True)
+    assert captured == []
+    assert "+ok" in capsys.readouterr().out
+
+    # 3. pager=False bypasses pager
+    monkeypatch.setenv("GIT_PAGER", "delta")
+    render_git_diff([("docs", " 1 file\n", "+no-pager\n")], total_repos=1, is_tty=True, pager=False)
+    assert captured == []
+    assert "+no-pager" in capsys.readouterr().out
+
+    # 4. RIG_NON_INTERACTIVE=1 bypasses pager
+    monkeypatch.setenv("RIG_NON_INTERACTIVE", "1")
+    render_git_diff([("docs", " 1 file\n", "+non-int\n")], total_repos=1, is_tty=True, pager=True)
+    assert captured == []
+    assert "+non-int" in capsys.readouterr().out
+
+    # 5. BrokenPipeError (e.g. user quits less early) is handled cleanly
+    monkeypatch.delenv("RIG_NON_INTERACTIVE", raising=False)
+    monkeypatch.setenv("GIT_PAGER", "less -FRX")
+
+    class BrokenPipeProc:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def communicate(self, input=None):
+            raise BrokenPipeError()
+
+    monkeypatch.setattr("rig.core.ui.subprocess.Popen", BrokenPipeProc)
+    render_git_diff([("docs", " 1 file\n", "+quit\n")], total_repos=1, is_tty=True)
