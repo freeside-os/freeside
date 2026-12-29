@@ -48,6 +48,7 @@ def setup_workspace(
     verbose: bool = False,
 ) -> None:
     cfg.build_dir.mkdir(parents=True, exist_ok=True)
+    cfg.output_dir.mkdir(parents=True, exist_ok=True)
     selected = set(only)
     registry = ProjectRegistry(cfg)
     targets: list[Project] = []

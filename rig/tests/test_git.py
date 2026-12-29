@@ -13,7 +13,7 @@ from click.testing import CliRunner
 from rig.cli.app import cli_entry, main
 from rig.config import load_config
 from rig.mcp.server import RigMcpServer, build_cli_argv
-from rig.projects.git import _iter_git_repos
+from rig.projects.git import _iter_git_repos, setup_workspace
 
 
 def _git(repo_dir: Path, *args: str) -> str:
@@ -264,3 +264,29 @@ def test_mcp_build_cli_argv_for_scoped_git_commands(tmp_path: Path) -> None:
         "diff",
         "docs",
     ]
+
+
+def test_setup_workspace_creates_build_and_output_dirs(tmp_path: Path) -> None:
+    ws = tmp_path / "freeside-ws"
+    ws.mkdir()
+    (ws / "freeside.toml").write_text(
+        """
+[workspace]
+build_dir = "build"
+output_dir = "build/packages"
+
+[repos.docs]
+kind = "docs"
+""",
+        encoding="utf-8",
+    )
+    (ws / "docs").mkdir()
+    cfg = load_config(ws)
+
+    assert not cfg.build_dir.exists()
+    assert not cfg.output_dir.exists()
+
+    setup_workspace(cfg)
+
+    assert cfg.build_dir.is_dir()
+    assert cfg.output_dir.is_dir()
