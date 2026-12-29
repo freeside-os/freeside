@@ -102,38 +102,81 @@ def register_commands(main: click.Group) -> None:
         ws = require_workspace(ctx)
         if repos_only and (group_opt or group_arg):
             raise click.UsageError("Cannot combine --repos-only with a package group filter.")
+        is_verbose = verbose or cli_ctx(ctx).verbose
         repos = collect_git_status(ws.cfg, as_json=as_json, repo=repo, fetch=True)
         if repos_only:
             if as_json:
                 click.echo(json.dumps({"repos": repos}, indent=2))
                 return
-            render_git_status(repos)
+            render_git_status(repos, verbose=is_verbose)
             return
 
         group = group_opt or group_arg
         status = ws.evaluate_status(group=group)
+        excluded_groups = set(ws.cfg.workspace.exclude_groups)
         if ws.cfg.live.skip_live_iso:
-            if group is None:
-                pkg_groups = ws._load_package_groups()
-                pkg_status = status["packages"]
+            excluded_groups.add("live-image")
+        if group is None:
+            pkg_groups = ws._load_package_groups()
+            pkg_status = status["packages"]
+            grouped: dict[str, dict[str, Any]] = {}
+
+            def _grp_entry(gname: str) -> dict[str, Any]:
+                if gname not in grouped:
+                    grouped[gname] = {
+                        "fresh": [],
+                        "stale": [],
+                        "missing": [],
+                        "skipped": gname in excluded_groups,
+                    }
+                return grouped[gname]
+
+            for name in pkg_status["fresh"]:
+                _grp_entry(pkg_groups.get(name, "ungrouped"))["fresh"].append(name)
+            for item in pkg_status["stale"]:
+                _grp_entry(pkg_groups.get(item[0], "ungrouped"))["stale"].append(item)
+            for name in pkg_status["missing"]:
+                _grp_entry(pkg_groups.get(name, "ungrouped"))["missing"].append(name)
+
+            group_order = ("base", "builder", "linux", "system", "live-image", "server", "extra")
+            ordered_groups = {
+                k: grouped[k]
+                for k in sorted(
+                    grouped.keys(),
+                    key=lambda g: (group_order.index(g) if g in group_order else len(group_order), g),
+                )
+            }
+            status["package_groups"] = ordered_groups
+
+            if excluded_groups:
                 skipped_pkgs: list[str] = []
+                skipped_group_names: set[str] = set()
                 new_fresh: list[str] = []
                 for name in pkg_status["fresh"]:
-                    if pkg_groups.get(name) == "live-image":
+                    g = pkg_groups.get(name)
+                    if g in excluded_groups:
                         skipped_pkgs.append(name)
+                        if g:
+                            skipped_group_names.add(g)
                     else:
                         new_fresh.append(name)
                 new_stale: list[tuple[str, str]] = []
                 for item in pkg_status["stale"]:
                     name = item[0]
-                    if pkg_groups.get(name) == "live-image":
+                    g = pkg_groups.get(name)
+                    if g in excluded_groups:
                         skipped_pkgs.append(name)
+                        if g:
+                            skipped_group_names.add(g)
                     else:
                         new_stale.append(item)
                 new_missing: list[str] = []
                 for name in pkg_status["missing"]:
-                    if pkg_groups.get(name) == "live-image":
+                    g = pkg_groups.get(name)
+                    if g in excluded_groups:
                         skipped_pkgs.append(name)
+                        if g:
+                            skipped_group_names.add(g)
                     else:
                         new_missing.append(name)
                 pkg_status["fresh"] = new_fresh
@@ -141,6 +184,8 @@ def register_commands(main: click.Group) -> None:
                 pkg_status["missing"] = new_missing
                 if skipped_pkgs:
                     pkg_status["skipped"] = sorted(set(skipped_pkgs))
+                    pkg_status["skipped_groups"] = sorted(skipped_group_names)
+        if ws.cfg.live.skip_live_iso:
             status["live"] = {
                 "state": "SKIPPED",
                 "reasons": ["skipped via [live].skip_live_iso"],
@@ -152,10 +197,10 @@ def register_commands(main: click.Group) -> None:
             click.echo(json.dumps(status, indent=2))
             return
 
-        render_workspace_status(status, group=group, verbose=verbose or cli_ctx(ctx).verbose)
+        render_workspace_status(status, group=group, verbose=is_verbose)
         if not sys.stdout.isatty():
             click.echo()
-        render_git_status(repos)
+        render_git_status(repos, verbose=is_verbose)
 
     @main.command(name="build")
     @click.argument("target", required=False, default=None)

@@ -144,14 +144,14 @@ def test_cli_status_repos_and_unified_json(tmp_path: Path) -> None:
         res_unified_json = runner.invoke(main, ["--workspace", str(ws), "status", "--json"])
     assert res_unified_json.exit_code == 0, res_unified_json.output
     unified_payload = json.loads(res_unified_json.output)
-    assert set(unified_payload.keys()) == {"host_tools", "packages", "sandbox", "live", "repos"}
+    assert set(unified_payload.keys()) == {"host_tools", "packages", "package_groups", "sandbox", "live", "repos"}
     assert [r["label"] for r in unified_payload["repos"]] == ["workspace", "straylight", "docs", ".github"]
 
     with patch("rig.workspace.Workspace.evaluate_status", return_value=dict(fake_status)):
         res_unified_text = runner.invoke(main, ["--workspace", str(ws), "status"])
     assert res_unified_text.exit_code == 0, res_unified_text.output
     assert "straylight" in res_unified_text.output
-    assert "Packages" in res_unified_text.output
+    assert "pkg: ungrouped" in res_unified_text.output
     assert "workspace" in res_unified_text.output
 
 

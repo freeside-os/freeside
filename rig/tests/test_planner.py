@@ -327,6 +327,32 @@ def test_skip_live_iso_skips_live_image_group_when_dirty(tmp_path: Path):
     assert steps == []
 
 
+def test_workspace_exclude_groups_skips_in_all_plan(tmp_path: Path):
+    cfg = _make_cfg(tmp_path)
+    (cfg.workspace_root / "freeside.local.toml").write_text(
+        '[workspace]\nexclude_groups = ["system", "live-image"]\n',
+        encoding="utf-8",
+    )
+    cfg = load_config(cfg.workspace_root)
+    graph = _default_graph()
+    status = _clean_status()
+    status["packages"]["missing"] = ["freeside-installer"]
+    status["packages"]["stale"] = [("straylight", "changed")]
+    status["live"] = {
+        "state": "MISSING",
+        "reasons": ["artifact does not exist"],
+        "stale_inputs": ["straylight"],
+        "missing_inputs": ["freeside-installer"],
+    }
+
+    steps = compute_plan("all", "all", cfg=cfg, status=status, graph=graph, explicit=True, skip_live_iso=True)
+    assert steps == []
+
+    # Explicit --pkg-group still builds an excluded group.
+    explicit_grp = compute_plan("group", "system", cfg=cfg, status=status, graph=graph, explicit=True)
+    assert [(s.kind, s.target) for s in explicit_grp] == [("package_group", "system")]
+
+
 def test_skip_live_iso_rejects_explicit_live_iso_target(tmp_path: Path):
     cfg = _make_cfg(tmp_path)
     graph = _default_graph()

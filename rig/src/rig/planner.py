@@ -400,9 +400,17 @@ def compute_plan(
     need_live = dirty.live_dirty or force
     need_sandbox = dirty.sandbox_dirty and (need_live or kind == "all")
 
+    excluded_groups: set[str] = set()
+    if kind == "all":
+        excluded_groups.update(cfg.workspace.exclude_groups)
+    if skip_live_iso:
+        excluded_groups.add("live-image")
+
     planned_groups: set[str] = set()
     if need_sandbox:
         for grp, bad in dirty.sandbox_input_groups.items():
+            if grp in excluded_groups:
+                continue
             planned_groups.add(grp)
             steps.append(_group_step(grp, bad))
         steps.append(
@@ -417,7 +425,7 @@ def compute_plan(
     if need_live:
         planned_live_groups = False
         for grp in dirty.live_groups:
-            if skip_live_iso and grp == "live-image":
+            if grp in excluded_groups:
                 continue
             if grp in planned_groups:
                 planned_live_groups = True
@@ -427,7 +435,7 @@ def compute_plan(
                 planned_live_groups = True
                 steps.append(_group_step(grp, dirty.live_input_groups[grp]))
 
-        if dirty.live_inputs_bad and not planned_live_groups and not skip_live_iso:
+        if dirty.live_inputs_bad and not planned_live_groups and "live-image" not in excluded_groups:
             steps.append(
                 PlanStep(
                     kind="package_group",

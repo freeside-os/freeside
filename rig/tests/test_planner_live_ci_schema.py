@@ -734,7 +734,8 @@ def test_cli_status_respects_config_skip_live_iso(tmp_path: Path):
         )
 
     assert res_text.exit_code == 0
-    assert "UP-TO-DATE (1 built, 1 skipped (live-image))" in res_text.output
+    assert "pkg: base      UP-TO-DATE (1 built)" in res_text.output
+    assert "pkg: live-image SKIPPED (1 skipped)" in res_text.output
     assert "Live ISO       SKIPPED (skipped via [live].skip_live_iso)" in res_text.output
     assert "missing:" not in res_text.output
 
@@ -742,7 +743,63 @@ def test_cli_status_respects_config_skip_live_iso(tmp_path: Path):
     data = json.loads(res_json.output)
     assert data["packages"]["missing"] == []
     assert data["packages"]["skipped"] == ["freeside-installer"]
+    assert data["packages"]["skipped_groups"] == ["live-image"]
     assert data["live"]["state"] == "SKIPPED"
+
+
+def test_cli_status_respects_workspace_exclude_groups(tmp_path: Path):
+    import json
+
+    from click.testing import CliRunner
+
+    cfg = _make_cfg(tmp_path)
+    (cfg.workspace_root / "freeside.local.toml").write_text(
+        '[workspace]\nexclude_groups = ["server", "extra"]\n',
+        encoding="utf-8",
+    )
+    fake_status = {
+        "host_tools": {
+            "straylight": {"state": "UP-TO-DATE", "reasons": []},
+            "fstools": {"state": "UP-TO-DATE", "reasons": []},
+            "installer": {"state": "UP-TO-DATE", "reasons": []},
+        },
+        "packages": {
+            "fresh": ["musl"],
+            "stale": [],
+            "missing": ["podman", "mise"],
+        },
+        "sandbox": {"state": "UP-TO-DATE", "reasons": []},
+        "live": {"state": "UP-TO-DATE", "reasons": [], "stale_inputs": [], "missing_inputs": []},
+    }
+    runner = CliRunner()
+    with (
+        patch("rig.workspace.Workspace.evaluate_status", return_value=fake_status),
+        patch(
+            "rig.workspace.Workspace._load_package_groups",
+            return_value={"musl": "base", "podman": "server", "mise": "extra"},
+        ),
+        patch("rig.cli.commands.collect_git_status", return_value=[]),
+    ):
+        res_text = runner.invoke(
+            main,
+            ["--workspace", str(cfg.workspace_root), "status"],
+        )
+        res_json = runner.invoke(
+            main,
+            ["--workspace", str(cfg.workspace_root), "status", "--json"],
+        )
+
+    assert res_text.exit_code == 0
+    assert "pkg: base      UP-TO-DATE (1 built)" in res_text.output
+    assert "pkg: server    SKIPPED (1 skipped)" in res_text.output
+    assert "pkg: extra     SKIPPED (1 skipped)" in res_text.output
+    assert "missing:" not in res_text.output
+
+    assert res_json.exit_code == 0
+    data = json.loads(res_json.output)
+    assert data["packages"]["missing"] == []
+    assert data["packages"]["skipped"] == ["mise", "podman"]
+    assert data["packages"]["skipped_groups"] == ["extra", "server"]
 
 
 def test_rust_build_does_not_run_cargo_test(tmp_path: Path):

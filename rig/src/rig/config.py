@@ -33,6 +33,7 @@ class WorkspaceConfig:
     build_dir: str = "build"
     packages_dir: str = "packages"
     output_dir: str = "build/packages"
+    exclude_groups: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -226,6 +227,7 @@ def load_config(
         build_dir=str(ws_raw.get("build_dir", "build")),
         packages_dir=str(ws_raw.get("packages_dir", "packages")),
         output_dir=str(ws_raw.get("output_dir", "build/packages")),
+        exclude_groups=tuple(str(g) for g in ws_raw.get("exclude_groups", [])),
     )
     repos = {name: _parse_repo(name, raw) for name, raw in data.get("repos", {}).items()}
     live = _parse_live_config(data.get("live", {}))

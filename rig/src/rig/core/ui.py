@@ -492,27 +492,51 @@ def render_workspace_status(
     stale_list = pkg["stale"]
     missing_list = pkg["missing"]
     skipped_list = pkg.get("skipped", [])
+    skipped_groups = pkg.get("skipped_groups", [])
     pkg_label = f"Packages ({group})" if group else "Packages"
 
-    skipped_suffix = f", {len(skipped_list)} skipped (live-image)" if skipped_list else ""
-    if not stale_list and not missing_list:
-        pkg_state = "UP-TO-DATE"
-        pkg_detail = f"{fresh_n} built{skipped_suffix}"
+    if skipped_list:
+        grp_label = f" ({', '.join(skipped_groups)})" if skipped_groups else ""
+        skipped_suffix = f", {len(skipped_list)} skipped{grp_label}"
     else:
-        pkg_state = "MISSING" if not stale_list else "STALE"
-        pkg_detail = f"{fresh_n} fresh, {len(stale_list)} stale, {len(missing_list)} missing{skipped_suffix}"
+        skipped_suffix = ""
+    package_groups = status.get("package_groups") if group is None else None
+    pkg_rows: list[tuple[str, str, str]] = []
+    if package_groups:
+        for gname, gdata in package_groups.items():
+            g_fresh = len(gdata["fresh"])
+            g_stale = len(gdata["stale"])
+            g_missing = len(gdata["missing"])
+            g_total = g_fresh + g_stale + g_missing
+            g_label = f"pkg: {gname}"
+            if gdata.get("skipped"):
+                pkg_rows.append((g_label, "SKIPPED", f"{g_total} skipped"))
+            elif g_stale == 0 and g_missing == 0:
+                pkg_rows.append((g_label, "UP-TO-DATE", f"{g_fresh} built"))
+            else:
+                g_state = "MISSING" if g_stale == 0 else "STALE"
+                pkg_rows.append((g_label, g_state, f"{g_fresh} fresh, {g_stale} stale, {g_missing} missing"))
+    else:
+        if not stale_list and not missing_list:
+            pkg_state = "UP-TO-DATE"
+            pkg_detail = f"{fresh_n} built{skipped_suffix}"
+        else:
+            pkg_state = "MISSING" if not stale_list else "STALE"
+            pkg_detail = f"{fresh_n} fresh, {len(stale_list)} stale, {len(missing_list)} missing{skipped_suffix}"
+        pkg_rows.append((pkg_label, pkg_state, pkg_detail))
 
     if not tty:
         for name, st in status["host_tools"].items():
             reasons = "; ".join(st.get("reasons", []))
             det = f" ({reasons})" if reasons else ""
             click.echo(f"{name:<14} {st['state']}{det}")
-        click.echo(f"{pkg_label:<14} {pkg_state} ({pkg_detail})")
-        for p_name, reason in stale_list[: (len(stale_list) if verbose else 10)]:
-            click.echo(f"  - stale: {p_name} ({reason})")
-        if missing_list:
-            m_lim = len(missing_list) if verbose else 10
-            click.echo(f"  - missing: {', '.join(missing_list[:m_lim])}")
+        for r_label, r_state, r_detail in pkg_rows:
+            click.echo(f"{r_label:<14} {r_state} ({r_detail})")
+        if verbose:
+            for p_name, reason in stale_list:
+                click.echo(f"  - stale: {p_name} ({reason})")
+            if missing_list:
+                click.echo(f"  - missing: {', '.join(missing_list)}")
         for label, key in (("Sandbox", "sandbox"), ("Live ISO", "live")):
             st = status[key]
             reasons = "; ".join(st.get("reasons", []))
@@ -529,7 +553,9 @@ def render_workspace_status(
         reasons = "; ".join(st.get("reasons", [])) or "-"
         table.add_row(name, _state_badge_rich(st["state"]), f"[dim]{reasons}[/dim]" if reasons != "-" else "[dim]-[/dim]")
 
-    table.add_row(pkg_label, _state_badge_rich(pkg_state), pkg_detail)
+    for r_label, r_state, r_detail in pkg_rows:
+        detail_markup = f"[dim]{r_detail}[/dim]" if r_state == "SKIPPED" else r_detail
+        table.add_row(r_label, _state_badge_rich(r_state), detail_markup)
 
     for label, key in (("Sandbox", "sandbox"), ("Live ISO", "live")):
         st = status[key]
@@ -538,22 +564,17 @@ def render_workspace_status(
 
     con.print(table)
 
-    if stale_list or missing_list:
-        limit = len(stale_list) if verbose else 10
-        for p_name, reason in stale_list[:limit]:
+    if verbose and (stale_list or missing_list):
+        for p_name, reason in stale_list:
             con.print(f"  [red]-[/red] stale: [bold]{p_name}[/bold] [dim]({reason})[/dim]")
-        if not verbose and len(stale_list) > 10:
-            con.print(f"  [dim]... and {len(stale_list) - 10} more stale (use -v)[/dim]")
         if missing_list:
-            m_lim = len(missing_list) if verbose else 10
-            con.print(f"  [yellow]-[/yellow] missing: {', '.join(missing_list[:m_lim])}")
-            if not verbose and len(missing_list) > 10:
-                con.print(f"  [dim]... and {len(missing_list) - 10} more missing (use -v)[/dim]")
+            con.print(f"  [yellow]-[/yellow] missing: {', '.join(missing_list)}")
 
 
 def render_git_status(
     entries: list[dict[str, Any]],
     *,
+    verbose: bool = False,
     is_tty: bool | None = None,
     console: Console | None = None,
 ) -> None:
@@ -570,8 +591,9 @@ def render_git_status(
                 notes.append(f"fetch failed: {ent['fetch_error']}")
             suffix = f" ({'; '.join(notes)})" if notes else ""
             click.echo(f"{ent['label']:<14} {ent['branch']:<18} {state}{suffix}")
-            for line in ent["files"]:
-                click.echo(f"  {line}")
+            if verbose:
+                for line in ent["files"]:
+                    click.echo(f"  {line}")
         return
 
     table = Table(box=box.SIMPLE_HEAD)
@@ -605,10 +627,11 @@ def render_git_status(
         table.add_row(ent["label"], ent["branch"], st_cell, ch_cell)
 
     con.print(table)
-    for label, files in extra_dirty:
-        con.print(f"[bold yellow]{label}:[/bold yellow]")
-        for line in files:
-            con.print(f"  [dim]{line}[/dim]")
+    if verbose:
+        for label, files in extra_dirty:
+            con.print(f"[bold yellow]{label}:[/bold yellow]")
+            for line in files:
+                con.print(f"  [dim]{line}[/dim]")
 
 
 def _write_via_pager(text: str) -> bool:
