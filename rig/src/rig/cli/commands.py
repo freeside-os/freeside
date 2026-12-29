@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
 from pathlib import Path
 from typing import Callable
 
@@ -11,10 +12,10 @@ import click
 
 from rig.cli.app import cli_ctx, require_workspace
 from rig.core.runner import is_non_interactive
-from rig.core.ui import StepRunner, render_workspace_status
+from rig.core.ui import StepRunner, render_git_status, render_workspace_status
 from rig.mcp.registry import tool_meta
 from rig.projects.base import Project
-from rig.projects.git import git_diff, git_pull, git_status, git_tag
+from rig.projects.git import collect_git_status, git_diff, git_pull, git_tag
 from rig.projects.registry import ProjectRegistry, resolve_standalone_ci_target
 
 
@@ -73,11 +74,17 @@ def _run_projects(
 
 
 def register_commands(main: click.Group) -> None:
-    """Register all top-level verb commands and git subgroup on `main`."""
+    """Register all top-level verb commands on `main`."""
 
     @main.command(name="status")
     @click.argument("group_arg", required=False)
     @click.option("--group", "group_opt", default=None, help="Filter package status by group.")
+    @click.option("--repo", default=None, help="Filter repository git status to a single repo.")
+    @click.option(
+        "--repos-only",
+        is_flag=True,
+        help="Show only repository git status (skip artifact staleness checks).",
+    )
     @click.option("-v", "--verbose", is_flag=True, help="Show all stale and missing items.")
     @click.option("--json", "as_json", is_flag=True, help="Emit machine-readable JSON.")
     @click.pass_context
@@ -86,18 +93,34 @@ def register_commands(main: click.Group) -> None:
         ctx: click.Context,
         group_arg: str | None,
         group_opt: str | None,
+        repo: str | None,
+        repos_only: bool,
         verbose: bool,
         as_json: bool,
     ) -> None:
-        """Show freshness status of host tools, packages, compiler sandbox, and Live ISO."""
+        """Show freshness status of host tools, packages, sandbox, Live ISO, and git repos."""
         ws = require_workspace(ctx)
+        if repos_only and (group_opt or group_arg):
+            raise click.UsageError("Cannot combine --repos-only with a package group filter.")
+        repos = collect_git_status(ws.cfg, as_json=as_json, repo=repo)
+        if repos_only:
+            if as_json:
+                click.echo(json.dumps({"repos": repos}, indent=2))
+                return
+            render_git_status(repos)
+            return
+
         group = group_opt or group_arg
         status = ws.evaluate_status(group=group)
+        status["repos"] = repos
         if as_json:
             click.echo(json.dumps(status, indent=2))
             return
 
         render_workspace_status(status, group=group, verbose=verbose or cli_ctx(ctx).verbose)
+        if not sys.stdout.isatty():
+            click.echo()
+        render_git_status(repos)
 
     @main.command(name="build")
     @click.argument("target", required=False, default=None)
@@ -337,43 +360,30 @@ def register_commands(main: click.Group) -> None:
 
         asyncio.run(serve_stdio(cli_ctx(ctx).cfg, include_all=include_all, allowed_roots=allow_roots))
 
-    @main.group(name="git")
-    def git_group() -> None:
-        """Multi-repository git operations."""
-
-    @git_group.command(name="status")
-    @click.argument("repo", required=False)
-    @click.option("--json", "as_json", is_flag=True, help="Emit structured JSON output.")
-    @click.pass_context
-    @tool_meta(read_only=True, affected_repos=(), agent_allowed=True)
-    def git_status_cmd(ctx: click.Context, repo: str | None, as_json: bool) -> None:
-        """List git status across workspace and configured repos, or a single repo."""
-        git_status(require_workspace(ctx).cfg, as_json=as_json, repo=repo)
-
-    @git_group.command(name="diff")
+    @main.command(name="diff")
     @click.argument("repo", required=False)
     @click.option("--no-pager", is_flag=True, help="Disable paging of diff output on interactive terminals.")
     @click.pass_context
     @tool_meta(read_only=True, affected_repos=(), agent_allowed=True)
-    def git_diff_cmd(ctx: click.Context, repo: str | None, no_pager: bool) -> None:
+    def diff_cmd(ctx: click.Context, repo: str | None, no_pager: bool) -> None:
         """Show git diff across workspace and configured repos, or a single repo."""
         git_diff(require_workspace(ctx).cfg, repo=repo, no_pager=no_pager)
 
-    @git_group.command(name="pull")
+    @main.command(name="pull")
     @click.argument("repo", required=False)
     @click.option("-v", "--verbose", is_flag=True, help="Stream full git pull output.")
     @click.pass_context
     @tool_meta(read_only=False, affected_repos=(), agent_allowed=False)
-    def git_pull_cmd(ctx: click.Context, repo: str | None, verbose: bool) -> None:
+    def pull_cmd(ctx: click.Context, repo: str | None, verbose: bool) -> None:
         """Fast-forward pull across workspace and configured repos, or a single repo."""
         cli = cli_ctx(ctx)
         git_pull(require_workspace(ctx).cfg, verbose=verbose or cli.verbose, repo=repo)
 
-    @git_group.command(name="tag")
+    @main.command(name="tag")
     @click.argument("tag_name")
     @click.argument("repo", required=False)
     @click.pass_context
     @tool_meta(read_only=False, affected_repos=(), agent_allowed=False)
-    def git_tag_cmd(ctx: click.Context, tag_name: str, repo: str | None) -> None:
+    def tag_cmd(ctx: click.Context, tag_name: str, repo: str | None) -> None:
         """Create and push a git tag across all clean repos, or a single repo."""
         git_tag(require_workspace(ctx).cfg, tag_name, repo=repo)

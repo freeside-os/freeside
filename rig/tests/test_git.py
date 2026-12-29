@@ -1,4 +1,4 @@
-"""Unit tests for optional repository scoping on `rig git` commands."""
+"""Unit tests for top-level multi-repo commands (`status`, `diff`, `pull`, `tag`)."""
 
 from __future__ import annotations
 
@@ -105,50 +105,77 @@ kind = "docs"
         _iter_git_repos(cfg, repo="nope")
 
 
-def test_cli_git_status_scoped_and_json(tmp_path: Path) -> None:
+def test_cli_status_repos_and_unified_json(tmp_path: Path) -> None:
     ws = _make_workspace(tmp_path)
     (ws / "straylight" / "lib.rs").write_text("pub fn b() {}\n", encoding="utf-8")
 
     runner = CliRunner()
 
-    res_all = runner.invoke(main, ["--workspace", str(ws), "git", "status", "--json"])
+    res_all = runner.invoke(main, ["--workspace", str(ws), "status", "--repos-only", "--json"])
     assert res_all.exit_code == 0, res_all.output
     payload_all = json.loads(res_all.output)
+    assert list(payload_all.keys()) == ["repos"]
     assert [r["label"] for r in payload_all["repos"]] == ["workspace", "straylight", "docs", ".github"]
 
-    res_one = runner.invoke(main, ["--workspace", str(ws), "git", "status", "straylight", "--json"])
+    res_one = runner.invoke(
+        main, ["--workspace", str(ws), "status", "--repo", "straylight", "--repos-only", "--json"]
+    )
     assert res_one.exit_code == 0, res_one.output
     payload_one = json.loads(res_one.output)
     assert [r["label"] for r in payload_one["repos"]] == ["straylight"]
     assert payload_one["repos"][0]["dirty"] is True
 
-    res_text = runner.invoke(main, ["--workspace", str(ws), "git", "status", "docs"])
+    res_text = runner.invoke(main, ["--workspace", str(ws), "status", "--repo", "docs", "--repos-only"])
     assert res_text.exit_code == 0, res_text.output
     assert "docs" in res_text.output
     assert "straylight" not in res_text.output
 
+    res_conflict = runner.invoke(main, ["--workspace", str(ws), "status", "--repos-only", "--group", "base"])
+    assert res_conflict.exit_code != 0
+    assert "Cannot combine --repos-only" in res_conflict.output
 
-def test_cli_git_diff_scoped(tmp_path: Path) -> None:
+    fake_status = {
+        "host_tools": {"straylight": {"state": "UP-TO-DATE", "reasons": []}},
+        "packages": {"fresh": ["zlib"], "stale": [], "missing": []},
+        "sandbox": {"state": "UP-TO-DATE", "reasons": []},
+        "live": {"state": "UP-TO-DATE", "reasons": []},
+    }
+    with patch("rig.workspace.Workspace.evaluate_status", return_value=dict(fake_status)):
+        res_unified_json = runner.invoke(main, ["--workspace", str(ws), "status", "--json"])
+    assert res_unified_json.exit_code == 0, res_unified_json.output
+    unified_payload = json.loads(res_unified_json.output)
+    assert set(unified_payload.keys()) == {"host_tools", "packages", "sandbox", "live", "repos"}
+    assert [r["label"] for r in unified_payload["repos"]] == ["workspace", "straylight", "docs", ".github"]
+
+    with patch("rig.workspace.Workspace.evaluate_status", return_value=dict(fake_status)):
+        res_unified_text = runner.invoke(main, ["--workspace", str(ws), "status"])
+    assert res_unified_text.exit_code == 0, res_unified_text.output
+    assert "straylight" in res_unified_text.output
+    assert "Packages" in res_unified_text.output
+    assert "workspace" in res_unified_text.output
+
+
+def test_cli_diff_scoped(tmp_path: Path) -> None:
     ws = _make_workspace(tmp_path)
     (ws / "straylight" / "lib.rs").write_text("pub fn changed() {}\n", encoding="utf-8")
 
     runner = CliRunner()
 
-    res_clean = runner.invoke(main, ["--workspace", str(ws), "git", "diff", "docs"])
+    res_clean = runner.invoke(main, ["--workspace", str(ws), "diff", "docs"])
     assert res_clean.exit_code == 0, res_clean.output
     assert "Working tree clean." in res_clean.output
 
-    res_dirty = runner.invoke(main, ["--workspace", str(ws), "git", "diff", "straylight"])
+    res_dirty = runner.invoke(main, ["--workspace", str(ws), "diff", "straylight"])
     assert res_dirty.exit_code == 0, res_dirty.output
     assert "=== Diff for: straylight ===" in res_dirty.output
     assert "changed" in res_dirty.output
 
-    res_no_pager = runner.invoke(main, ["--workspace", str(ws), "git", "diff", "straylight", "--no-pager"])
+    res_no_pager = runner.invoke(main, ["--workspace", str(ws), "diff", "straylight", "--no-pager"])
     assert res_no_pager.exit_code == 0, res_no_pager.output
     assert "changed" in res_no_pager.output
 
 
-def test_cli_git_pull_scoped(tmp_path: Path) -> None:
+def test_cli_pull_scoped(tmp_path: Path) -> None:
     ws = tmp_path / "ws"
     _init_repo(
         ws,
@@ -178,13 +205,13 @@ kind = "docs"
         _git(pusher, "push", "origin", "main")
 
     runner = CliRunner()
-    res = runner.invoke(main, ["--workspace", str(ws), "git", "pull", "docs"])
+    res = runner.invoke(main, ["--workspace", str(ws), "pull", "docs"])
     assert res.exit_code == 0, res.output
     assert (ws / "docs" / "index.md").read_text(encoding="utf-8") == "updated from remote\n"
     assert (ws / "straylight" / "lib.rs").read_text(encoding="utf-8") == "init\n"
 
 
-def test_cli_git_tag_scoped_ignores_unrelated_dirty_repo(tmp_path: Path) -> None:
+def test_cli_tag_scoped_ignores_unrelated_dirty_repo(tmp_path: Path) -> None:
     ws = tmp_path / "ws"
     _init_repo(
         ws,
@@ -206,7 +233,7 @@ kind = "docs"
     (ws / "straylight" / "lib.rs").write_text("dirty\n", encoding="utf-8")
 
     runner = CliRunner()
-    res = runner.invoke(main, ["--workspace", str(ws), "git", "tag", "v1.2.3", "docs"])
+    res = runner.invoke(main, ["--workspace", str(ws), "tag", "v1.2.3", "docs"])
     assert res.exit_code == 0, res.output
 
     docs_tags = _git(ws / "docs", "tag", "--list").splitlines()
@@ -218,22 +245,25 @@ kind = "docs"
 def test_cli_entry_unknown_git_repo_fails_cleanly(tmp_path: Path, capsys) -> None:
     ws = _make_workspace(tmp_path)
     with pytest.raises(SystemExit) as exc:
-        cli_entry(["--workspace", str(ws), "git", "status", "unknown-repo"])
+        cli_entry(["--workspace", str(ws), "status", "--repo", "unknown-repo", "--repos-only"])
     assert exc.value.code == 1
     err = capsys.readouterr().err
     assert "Unknown repository 'unknown-repo'" in err
     assert "Traceback" not in err
 
 
-def test_mcp_build_cli_argv_for_scoped_git_commands(tmp_path: Path) -> None:
+def test_mcp_build_cli_argv_for_scoped_repo_commands(tmp_path: Path) -> None:
     ws = _make_workspace(tmp_path)
     cfg = load_config(ws)
     srv = RigMcpServer(cfg, rig_exe="/usr/bin/rig")
 
-    status_tool = srv.tools_by_name["rig_git_status"]
+    assert "git" not in main.commands
+    assert "rig_git_status" not in srv.tools_by_name
+
+    status_tool = srv.tools_by_name["rig_status"]
     argv_status, _, _ = build_cli_argv(
         status_tool,
-        {"repo": "straylight", "as_json": True},
+        {"repo": "straylight", "repos_only": True, "as_json": True},
         default_workspace=cfg.workspace_root,
         rig_exe="/usr/bin/rig",
     )
@@ -242,13 +272,14 @@ def test_mcp_build_cli_argv_for_scoped_git_commands(tmp_path: Path) -> None:
         "--non-interactive",
         "--workspace",
         str(ws.resolve()),
-        "git",
         "status",
+        "--repo",
         "straylight",
+        "--repos-only",
         "--json",
     ]
 
-    diff_tool = srv.tools_by_name["rig_git_diff"]
+    diff_tool = srv.tools_by_name["rig_diff"]
     argv_diff, _, _ = build_cli_argv(
         diff_tool,
         {"repo": "docs"},
@@ -260,7 +291,6 @@ def test_mcp_build_cli_argv_for_scoped_git_commands(tmp_path: Path) -> None:
         "--non-interactive",
         "--workspace",
         str(ws.resolve()),
-        "git",
         "diff",
         "docs",
     ]

@@ -529,7 +529,9 @@ def test_mcp_tool_registry_flags(tmp_path: Path):
     assert by_id["clean"]["agent_allowed"] is False
     assert by_id["clean"]["mcp_blocked"] is True
     assert by_id["utils disk update-uki"]["auto_yes"] is False
-    assert by_id["git tag"]["agent_allowed"] is False
+    assert "git" not in main.commands
+    assert "tag" in main.commands
+    assert by_id["tag"]["agent_allowed"] is False
     assert by_id["utils workspace init"]["agent_allowed"] is False
     assert by_id["utils registry generate"]["agent_allowed"] is True
     assert by_id["utils registry pubkey"]["read_only"] is True

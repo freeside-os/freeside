@@ -179,9 +179,10 @@ def _parse_porcelain_entry(
     }
 
 
-def git_status(cfg: RigConfig, *, as_json: bool = False, repo: str | None = None) -> None:
-    import json
-
+def collect_git_status(
+    cfg: RigConfig, *, as_json: bool = False, repo: str | None = None
+) -> list[dict[str, Any]]:
+    """Collect git status entries for the workspace root and configured repos."""
     entries: list[dict[str, Any]] = []
     for label, rdir in _iter_git_repos(cfg, repo=repo):
         is_root = rdir.resolve() == cfg.workspace_root.resolve()
@@ -220,7 +221,13 @@ def git_status(cfg: RigConfig, *, as_json: bool = False, repo: str | None = None
                 entry["name"] = display_name
                 entry["branch"] = entry["branch_name"]
             entries.append(entry)
+    return entries
 
+
+def git_status(cfg: RigConfig, *, as_json: bool = False, repo: str | None = None) -> None:
+    import json
+
+    entries = collect_git_status(cfg, as_json=as_json, repo=repo)
     if as_json:
         print(json.dumps({"repos": entries}, indent=2))
         return
@@ -252,11 +259,11 @@ def git_diff(cfg: RigConfig, *, repo: str | None = None, no_pager: bool = False)
 def git_pull(cfg: RigConfig, *, verbose: bool = False, repo: str | None = None) -> None:
     repos = _iter_git_repos(cfg, repo=repo)
     with StepRunner(
-        title="Git Pull",
+        title="Pull",
         total=len(repos),
         verbose=verbose,
         log_dir=cfg.build_dir / "logs" / "rig",
-        op_slug="git-pull",
+        op_slug="pull",
     ) as runner:
         for label, rdir in repos:
             def _pull(d: Path = rdir, lbl: str = label) -> str:
@@ -266,7 +273,7 @@ def git_pull(cfg: RigConfig, *, verbose: bool = False, repo: str | None = None) 
                 )
                 return "already up to date" if "Already up to date." in out else "updated"
 
-            runner.run_step(label, _pull, rerun_hint=f"rig git pull {label}")
+            runner.run_step(label, _pull, rerun_hint=f"rig pull {label}")
     runner.raise_on_failure()
 
 
@@ -283,11 +290,11 @@ def git_tag(cfg: RigConfig, tag_name: str, *, repo: str | None = None) -> None:
             raise RuntimeError(f"Repository {label!r} has uncommitted changes:\n{res.stdout}")
 
     with StepRunner(
-        title=f"Git Tag ({tag_name})",
+        title=f"Tag ({tag_name})",
         total=len(repos),
         verbose=False,
         log_dir=cfg.build_dir / "logs" / "rig",
-        op_slug="git-tag",
+        op_slug="tag",
     ) as runner:
         for label, rdir in repos:
             def _tag_and_push(d: Path = rdir, lbl: str = label) -> str:
