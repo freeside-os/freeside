@@ -112,6 +112,41 @@ def register_commands(main: click.Group) -> None:
 
         group = group_opt or group_arg
         status = ws.evaluate_status(group=group)
+        if ws.cfg.live.skip_live_iso:
+            if group is None:
+                pkg_groups = ws._load_package_groups()
+                pkg_status = status["packages"]
+                skipped_pkgs: list[str] = []
+                new_fresh: list[str] = []
+                for name in pkg_status["fresh"]:
+                    if pkg_groups.get(name) == "live-image":
+                        skipped_pkgs.append(name)
+                    else:
+                        new_fresh.append(name)
+                new_stale: list[tuple[str, str]] = []
+                for item in pkg_status["stale"]:
+                    name = item[0]
+                    if pkg_groups.get(name) == "live-image":
+                        skipped_pkgs.append(name)
+                    else:
+                        new_stale.append(item)
+                new_missing: list[str] = []
+                for name in pkg_status["missing"]:
+                    if pkg_groups.get(name) == "live-image":
+                        skipped_pkgs.append(name)
+                    else:
+                        new_missing.append(name)
+                pkg_status["fresh"] = new_fresh
+                pkg_status["stale"] = new_stale
+                pkg_status["missing"] = new_missing
+                if skipped_pkgs:
+                    pkg_status["skipped"] = sorted(set(skipped_pkgs))
+            status["live"] = {
+                "state": "SKIPPED",
+                "reasons": ["skipped via [live].skip_live_iso"],
+                "stale_inputs": [],
+                "missing_inputs": [],
+            }
         status["repos"] = repos
         if as_json:
             click.echo(json.dumps(status, indent=2))
@@ -129,7 +164,11 @@ def register_commands(main: click.Group) -> None:
     @click.option("--dependents", default=None, help="Build all OS packages depending on PKG.")
     @click.option("--keep-sandbox", is_flag=True, help="Keep sandbox directory after package build.")
     @click.option("--force", is_flag=True, help="Force host-tool rebuild even if up to date.")
-    @click.option("--skip-live-iso", is_flag=True, help="Rebuild all stale upstream artifacts without building the Live ISO.")
+    @click.option(
+        "--skip-live-iso/--no-skip-live-iso",
+        default=None,
+        help="Skip building the live-image package group and Live ISO (defaults to [live].skip_live_iso in freeside.toml).",
+    )
     @click.option("--no-sandbox-rebuild", is_flag=True, help="Do not auto-plan a sandbox-root.tgz rebuild after building package(s).")
     @click.option("--dry-run", is_flag=True, help="Preview the minimal DAG rebuild plan without executing.")
     @click.option("-v", "--verbose", is_flag=True, help="Stream full build output instead of capturing.")
@@ -149,7 +188,7 @@ def register_commands(main: click.Group) -> None:
         dependents: str | None,
         keep_sandbox: bool,
         force: bool,
-        skip_live_iso: bool,
+        skip_live_iso: bool | None,
         no_sandbox_rebuild: bool,
         dry_run: bool,
         verbose: bool,
@@ -161,6 +200,11 @@ def register_commands(main: click.Group) -> None:
             target, pkg=pkg_name, pkg_group=pkg_group, dependents=dependents
         )
 
+        if skip_live_iso is None:
+            effective_skip_live_iso = False if kind == "live-iso" else ws.cfg.live.skip_live_iso
+        else:
+            effective_skip_live_iso = skip_live_iso
+
         steps = ws.plan(
             target,
             pkg=pkg_name,
@@ -168,7 +212,7 @@ def register_commands(main: click.Group) -> None:
             dependents=dependents,
             force=force,
             explicit=True,
-            skip_live_iso=skip_live_iso,
+            skip_live_iso=effective_skip_live_iso,
             skip_sandbox_rebuild=no_sandbox_rebuild,
         )
         effective_dry_run = dry_run or cli.dry_run

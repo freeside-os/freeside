@@ -630,6 +630,121 @@ def test_cli_build_skip_live_iso_dry_run_and_reject_live_iso(tmp_path: Path):
     assert isinstance(res_bad.exception, ValueError)
 
 
+def test_cli_build_respects_config_skip_live_iso_default_and_overrides(tmp_path: Path):
+    from click.testing import CliRunner
+
+    cfg = _make_cfg(tmp_path)
+    (cfg.workspace_root / "freeside.local.toml").write_text(
+        "[live]\nskip_live_iso = true\n",
+        encoding="utf-8",
+    )
+    fake_status = {
+        "host_tools": {
+            "straylight": {"state": "UP-TO-DATE", "reasons": []},
+            "fstools": {"state": "UP-TO-DATE", "reasons": []},
+            "installer": {"state": "UP-TO-DATE", "reasons": []},
+        },
+        "packages": {"fresh": [], "stale": [], "missing": ["freeside-installer"]},
+        "sandbox": {"state": "UP-TO-DATE", "reasons": []},
+        "live": {
+            "state": "MISSING",
+            "reasons": ["missing"],
+            "stale_inputs": [],
+            "missing_inputs": ["freeside-installer"],
+        },
+    }
+    runner = CliRunner()
+    with (
+        patch("rig.workspace.Workspace.evaluate_status", return_value=fake_status),
+        patch(
+            "rig.workspace.Workspace._load_package_groups",
+            return_value={"freeside-installer": "live-image"},
+        ),
+    ):
+        res_default = runner.invoke(
+            main,
+            ["--workspace", str(cfg.workspace_root), "build", "--dry-run"],
+        )
+        res_no_skip = runner.invoke(
+            main,
+            ["--workspace", str(cfg.workspace_root), "build", "--no-skip-live-iso", "--dry-run"],
+        )
+        res_explicit_live = runner.invoke(
+            main,
+            ["--workspace", str(cfg.workspace_root), "build", "live-iso", "--dry-run"],
+        )
+
+    assert res_default.exit_code == 0
+    assert "UP-TO-DATE" in res_default.output
+
+    assert res_no_skip.exit_code == 0
+    assert "live-image" in res_no_skip.output
+    assert "live_iso" in res_no_skip.output
+
+    assert res_explicit_live.exit_code == 0
+    assert "live-image" in res_explicit_live.output
+    assert "live_iso" in res_explicit_live.output
+
+
+def test_cli_status_respects_config_skip_live_iso(tmp_path: Path):
+    import json
+
+    from click.testing import CliRunner
+
+    cfg = _make_cfg(tmp_path)
+    (cfg.workspace_root / "freeside.local.toml").write_text(
+        "[live]\nskip_live_iso = true\n",
+        encoding="utf-8",
+    )
+    fake_status = {
+        "host_tools": {
+            "straylight": {"state": "UP-TO-DATE", "reasons": []},
+            "fstools": {"state": "UP-TO-DATE", "reasons": []},
+            "installer": {"state": "UP-TO-DATE", "reasons": []},
+        },
+        "packages": {
+            "fresh": ["musl"],
+            "stale": [],
+            "missing": ["freeside-installer"],
+        },
+        "sandbox": {"state": "UP-TO-DATE", "reasons": []},
+        "live": {
+            "state": "MISSING",
+            "reasons": ["artifact does not exist"],
+            "stale_inputs": [],
+            "missing_inputs": ["freeside-installer"],
+        },
+    }
+    runner = CliRunner()
+    with (
+        patch("rig.workspace.Workspace.evaluate_status", return_value=fake_status),
+        patch(
+            "rig.workspace.Workspace._load_package_groups",
+            return_value={"musl": "base", "freeside-installer": "live-image"},
+        ),
+        patch("rig.cli.commands.collect_git_status", return_value=[]),
+    ):
+        res_text = runner.invoke(
+            main,
+            ["--workspace", str(cfg.workspace_root), "status"],
+        )
+        res_json = runner.invoke(
+            main,
+            ["--workspace", str(cfg.workspace_root), "status", "--json"],
+        )
+
+    assert res_text.exit_code == 0
+    assert "UP-TO-DATE (1 built, 1 skipped (live-image))" in res_text.output
+    assert "Live ISO       SKIPPED (skipped via [live].skip_live_iso)" in res_text.output
+    assert "missing:" not in res_text.output
+
+    assert res_json.exit_code == 0
+    data = json.loads(res_json.output)
+    assert data["packages"]["missing"] == []
+    assert data["packages"]["skipped"] == ["freeside-installer"]
+    assert data["live"]["state"] == "SKIPPED"
+
+
 def test_rust_build_does_not_run_cargo_test(tmp_path: Path):
     cfg = _make_cfg(tmp_path)
     repo_dir = tmp_path / "straylight"

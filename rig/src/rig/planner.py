@@ -417,6 +417,8 @@ def compute_plan(
     if need_live:
         planned_live_groups = False
         for grp in dirty.live_groups:
+            if skip_live_iso and grp == "live-image":
+                continue
             if grp in planned_groups:
                 planned_live_groups = True
                 continue
@@ -425,7 +427,7 @@ def compute_plan(
                 planned_live_groups = True
                 steps.append(_group_step(grp, dirty.live_input_groups[grp]))
 
-        if dirty.live_inputs_bad and not planned_live_groups:
+        if dirty.live_inputs_bad and not planned_live_groups and not skip_live_iso:
             steps.append(
                 PlanStep(
                     kind="package_group",

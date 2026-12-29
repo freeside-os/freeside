@@ -60,6 +60,7 @@ class LiveConfig:
     disk: str = "build/disk.img"
     disk_size: str = "50G"
     groups: tuple[str, ...] = ("base", "system")
+    skip_live_iso: bool = False
     qemu: QemuConfig = field(default_factory=QemuConfig)
 
 
@@ -191,6 +192,7 @@ def _parse_live_config(live_raw: dict[str, Any]) -> LiveConfig:
         disk=str(live_raw.get("disk", "build/disk.img")),
         disk_size=str(live_raw.get("disk_size", "50G")),
         groups=tuple(str(g) for g in live_raw.get("groups", ["base", "system"])),
+        skip_live_iso=bool(live_raw.get("skip_live_iso", False)),
         qemu=qemu,
     )
 

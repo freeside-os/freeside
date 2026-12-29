@@ -472,6 +472,8 @@ def _state_badge_rich(state: str) -> str:
         return "[green]✓ UP-TO-DATE[/green]"
     if state == "MISSING":
         return "[yellow]○ MISSING[/yellow]"
+    if state == "SKIPPED":
+        return "[dim]– SKIPPED[/dim]"
     return f"[red]✗ {state}[/red]"
 
 
@@ -489,14 +491,16 @@ def render_workspace_status(
     fresh_n = len(pkg["fresh"])
     stale_list = pkg["stale"]
     missing_list = pkg["missing"]
+    skipped_list = pkg.get("skipped", [])
     pkg_label = f"Packages ({group})" if group else "Packages"
 
+    skipped_suffix = f", {len(skipped_list)} skipped (live-image)" if skipped_list else ""
     if not stale_list and not missing_list:
         pkg_state = "UP-TO-DATE"
-        pkg_detail = f"{fresh_n} built"
+        pkg_detail = f"{fresh_n} built{skipped_suffix}"
     else:
         pkg_state = "MISSING" if not stale_list else "STALE"
-        pkg_detail = f"{fresh_n} fresh, {len(stale_list)} stale, {len(missing_list)} missing"
+        pkg_detail = f"{fresh_n} fresh, {len(stale_list)} stale, {len(missing_list)} missing{skipped_suffix}"
 
     if not tty:
         for name, st in status["host_tools"].items():

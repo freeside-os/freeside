@@ -296,9 +296,9 @@ def test_skip_live_iso_rebuilds_upstream_without_live_iso(tmp_path: Path):
         ("package_group", "builder"),
         ("sandbox", "sandbox-root.tgz"),
         ("package_group", "system"),
-        ("package_group", "live-image"),
     ]
     assert all(s.kind != "live_iso" for s in steps)
+    assert all(not (s.kind == "package_group" and s.target == "live-image") for s in steps)
 
 
 def test_skip_live_iso_empty_when_only_live_iso_dirty(tmp_path: Path):
@@ -309,6 +309,22 @@ def test_skip_live_iso_empty_when_only_live_iso_dirty(tmp_path: Path):
 
     assert compute_plan("all", "all", cfg=cfg, status=status, graph=graph, skip_live_iso=True) == []
     assert compute_plan("all", "all", cfg=cfg, status=status, graph=graph, force=True, skip_live_iso=True) == []
+
+
+def test_skip_live_iso_skips_live_image_group_when_dirty(tmp_path: Path):
+    cfg = _make_cfg(tmp_path)
+    graph = _default_graph()
+    status = _clean_status()
+    status["packages"]["missing"] = ["freeside-installer"]
+    status["live"] = {
+        "state": "MISSING",
+        "reasons": ["artifact does not exist"],
+        "stale_inputs": [],
+        "missing_inputs": ["freeside-installer"],
+    }
+
+    steps = compute_plan("all", "all", cfg=cfg, status=status, graph=graph, explicit=True, skip_live_iso=True)
+    assert steps == []
 
 
 def test_skip_live_iso_rejects_explicit_live_iso_target(tmp_path: Path):
