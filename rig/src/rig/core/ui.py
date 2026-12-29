@@ -562,7 +562,14 @@ def render_git_status(
     if not tty:
         for ent in entries:
             state = "clean" if ent["clean"] else f"{len(ent['files'])} change(s)"
-            click.echo(f"{ent['label']:<14} {ent['branch']:<18} {state}")
+            notes: list[str] = []
+            behind = ent.get("behind", 0)
+            if behind > 0:
+                notes.append(f"{behind} to pull")
+            if ent.get("fetch_error"):
+                notes.append(f"fetch failed: {ent['fetch_error']}")
+            suffix = f" ({'; '.join(notes)})" if notes else ""
+            click.echo(f"{ent['label']:<14} {ent['branch']:<18} {state}{suffix}")
             for line in ent["files"]:
                 click.echo(f"  {line}")
         return
@@ -576,15 +583,24 @@ def render_git_status(
     extra_dirty: list[tuple[str, list[str]]] = []
     for ent in entries:
         files: list[str] = ent["files"]
+        behind = ent.get("behind", 0)
+        fetch_error = ent.get("fetch_error")
+        notes: list[str] = []
+        if behind > 0:
+            notes.append(f"[cyan]↓{behind} to pull[/cyan]")
+        if fetch_error:
+            notes.append("[dim]fetch failed[/dim]")
+
         if ent["clean"]:
             st_cell = "[green]✓ clean[/green]"
-            ch_cell = "[dim]-[/dim]"
+            ch_cell = ", ".join(notes) if notes else "[dim]-[/dim]"
         else:
             st_cell = f"[yellow]● {len(files)} change(s)[/yellow]"
             preview = [f.strip() for f in files[:3]]
             if len(files) > 3:
                 preview.append(f"+{len(files) - 3} more")
                 extra_dirty.append((ent["label"], files))
+            preview.extend(notes)
             ch_cell = ", ".join(preview)
         table.add_row(ent["label"], ent["branch"], st_cell, ch_cell)
 

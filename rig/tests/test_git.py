@@ -13,7 +13,7 @@ from click.testing import CliRunner
 from rig.cli.app import cli_entry, main
 from rig.config import load_config
 from rig.mcp.server import RigMcpServer, build_cli_argv
-from rig.projects.git import _iter_git_repos, setup_workspace
+from rig.projects.git import _iter_git_repos, collect_git_status, setup_workspace
 
 
 def _git(repo_dir: Path, *args: str) -> str:
@@ -320,3 +320,40 @@ kind = "docs"
 
     assert cfg.build_dir.is_dir()
     assert cfg.output_dir.is_dir()
+
+
+def test_collect_git_status_fetch_detects_behind(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    from rig.core.ui import render_git_status
+
+    remote = tmp_path / "origin.git"
+    ws = tmp_path / "ws"
+    _init_bare_remote_and_clone(remote, ws, filename="README.md")
+    (ws / "freeside.toml").write_text("[workspace]\n", encoding="utf-8")
+    _git(ws, "add", "freeside.toml")
+    _git(ws, "commit", "--no-gpg-sign", "-m", "add freeside.toml")
+    _git(ws, "push", "origin", "main")
+
+    # Push a new commit from a second clone so `ws` is behind origin/main.
+    other = tmp_path / "other"
+    subprocess.run(["git", "clone", str(remote), str(other)], check=True, capture_output=True)
+    _git(other, "config", "user.name", "Test User")
+    _git(other, "config", "user.email", "test@example.com")
+    (other / "new.txt").write_text("remote update\n", encoding="utf-8")
+    _git(other, "add", "new.txt")
+    _git(other, "commit", "--no-gpg-sign", "-m", "remote commit")
+    _git(other, "push", "origin", "main")
+
+    cfg = load_config(ws)
+
+    # Without fetch, local tracking ref does not yet know about the remote commit.
+    no_fetch = collect_git_status(cfg, fetch=False)
+    assert no_fetch[0]["behind"] == 0
+
+    # With fetch, it updates refs and reports 1 commit to pull.
+    fetched = collect_git_status(cfg, fetch=True)
+    assert fetched[0]["behind"] == 1
+    assert fetched[0]["fetch_error"] is None
+
+    render_git_status(fetched, is_tty=False)
+    out = capsys.readouterr().out
+    assert "1 to pull" in out

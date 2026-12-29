@@ -102,7 +102,7 @@ def register_commands(main: click.Group) -> None:
         ws = require_workspace(ctx)
         if repos_only and (group_opt or group_arg):
             raise click.UsageError("Cannot combine --repos-only with a package group filter.")
-        repos = collect_git_status(ws.cfg, as_json=as_json, repo=repo)
+        repos = collect_git_status(ws.cfg, as_json=as_json, repo=repo, fetch=True)
         if repos_only:
             if as_json:
                 click.echo(json.dumps({"repos": repos}, indent=2))

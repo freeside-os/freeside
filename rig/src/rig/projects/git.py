@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+import os
 import re
 import subprocess
 import sys
@@ -179,12 +181,47 @@ def _parse_porcelain_entry(
     }
 
 
+def _fetch_repo(rdir: Path) -> str | None:
+    """Best-effort `git fetch --quiet` without prompting for credentials."""
+    env = os.environ.copy()
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    try:
+        res = subprocess.run(
+            ["git", "-C", str(rdir), "fetch", "--quiet"],
+            capture_output=True,
+            text=True,
+            stdin=subprocess.DEVNULL,
+            env=env,
+            timeout=15,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return "fetch timed out"
+    except OSError as exc:
+        return str(exc)
+    if res.returncode != 0:
+        return res.stderr.strip() or f"fetch exited {res.returncode}"
+    return None
+
+
 def collect_git_status(
-    cfg: RigConfig, *, as_json: bool = False, repo: str | None = None
+    cfg: RigConfig,
+    *,
+    as_json: bool = False,
+    repo: str | None = None,
+    fetch: bool = False,
 ) -> list[dict[str, Any]]:
     """Collect git status entries for the workspace root and configured repos."""
+    targets = _iter_git_repos(cfg, repo=repo)
+    fetch_errors: dict[Path, str | None] = {}
+    if fetch and targets:
+        with ThreadPoolExecutor(max_workers=min(len(targets), 8)) as pool:
+            futs = [(rdir, pool.submit(_fetch_repo, rdir)) for _, rdir in targets]
+            for rdir, fut in futs:
+                fetch_errors[rdir] = fut.result()
+
     entries: list[dict[str, Any]] = []
-    for label, rdir in _iter_git_repos(cfg, repo=repo):
+    for label, rdir in targets:
         is_root = rdir.resolve() == cfg.workspace_root.resolve()
         rel_path = "." if is_root else label
         display_name = (cfg.workspace_root.name or "workspace") if is_root else label
@@ -211,12 +248,16 @@ def collect_git_status(
                 sha,
                 error=err,
             )
+            if fetch:
+                entry["fetch_error"] = fetch_errors.get(rdir)
             if as_json:
                 entry["name"] = display_name
                 entry["branch"] = entry["branch_name"]
             entries.append(entry)
         except OSError as exc:
             entry = _parse_porcelain_entry(label, rel_path, is_root, "", "", error=str(exc))
+            if fetch:
+                entry["fetch_error"] = fetch_errors.get(rdir)
             if as_json:
                 entry["name"] = display_name
                 entry["branch"] = entry["branch_name"]
