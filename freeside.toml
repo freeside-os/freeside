@@ -45,7 +45,7 @@ disk_size = "50G"
 groups = ["base", "system"]
 
 [live.qemu]
-memory = "2G"
+memory = "4G"
 cpus = 2
 ovmf = "/usr/share/ovmf/x64/OVMF.4m.fd"
 accel = "auto"
