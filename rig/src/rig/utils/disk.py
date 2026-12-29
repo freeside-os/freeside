@@ -13,7 +13,7 @@ from pathlib import Path
 import click
 
 from rig.config import RigConfig
-from rig.core.runner import is_non_interactive
+from rig.core.runner import is_non_interactive, run0_cmd
 
 _DEFAULT_ESP_OFFSET = 1048576
 _CAT_LINE_LIMIT = 400
@@ -183,7 +183,7 @@ def _find_luks_partition(loop_dev: str, disk_path: Path) -> str:
     candidates = [f"{loop_dev}p2", *sorted(str(p) for p in Path("/dev").glob(f"{Path(loop_dev).name}p*"))]
     for cand in candidates:
         if Path(cand).exists() and subprocess.run(
-            ["sudo", "-n", "cryptsetup", "isLuks", cand], capture_output=True
+            run0_cmd(["cryptsetup", "isLuks", cand], non_interactive=True), capture_output=True
         ).returncode == 0:
             return cand
     raise RuntimeError(f"No LUKS2 partition found on {disk_path}")
@@ -206,15 +206,15 @@ def _resolve_confined_path(mnt_dir: str, req_path: str) -> Path:
 def _mount_btrfs_readonly(mapper_name: str, mnt_dir: str, *, subvol: str, mount_default: bool) -> None:
     safe_subvol = _validate_subvol(subvol)
     opts = "ro,norecovery" if (mount_default or safe_subvol == "default") else f"ro,norecovery,subvol={safe_subvol}"
-    if subprocess.run(["sudo", "-n", "mount", "-o", opts, f"/dev/mapper/{mapper_name}", mnt_dir], capture_output=True).returncode != 0:
+    if subprocess.run(run0_cmd(["mount", "-o", opts, f"/dev/mapper/{mapper_name}", mnt_dir], non_interactive=True), capture_output=True).returncode != 0:
         fallback = "ro" if (mount_default or safe_subvol == "default") else f"ro,subvol={safe_subvol}"
-        subprocess.run(["sudo", "-n", "mount", "-o", fallback, f"/dev/mapper/{mapper_name}", mnt_dir], check=True)
+        subprocess.run(run0_cmd(["mount", "-o", fallback, f"/dev/mapper/{mapper_name}", mnt_dir], non_interactive=True), check=True)
 
 
 def _run_mounted_inspect_action(action: str, mnt_dir: str, req_path: str) -> None:
     if action == "summary":
-        subprocess.run(["sudo", "-n", "btrfs", "subvolume", "list", mnt_dir], check=True)
-        subprocess.run(["sudo", "-n", "btrfs", "subvolume", "get-default", mnt_dir], check=True)
+        subprocess.run(run0_cmd(["btrfs", "subvolume", "list", mnt_dir], non_interactive=True), check=True)
+        subprocess.run(run0_cmd(["btrfs", "subvolume", "get-default", mnt_dir], non_interactive=True), check=True)
     elif action == "ls":
         target = _resolve_confined_path(mnt_dir, req_path)
         subprocess.run(["ls", "-la", "--", str(target)], check=True)
@@ -256,30 +256,33 @@ def inspect_disk(
     mnt_dir: str | None = None
 
     try:
-        has_sudo = subprocess.run(["sudo", "-n", "true"], capture_output=True).returncode == 0
+        has_priv = (
+            os.geteuid() == 0
+            or subprocess.run(["run0", "-n", "true"], capture_output=True).returncode == 0
+        )
         if action == "summary":
             subprocess.run(["sfdisk", "-l", str(disk_path)], check=True)
             offset = get_esp_offset(disk_path)
             if subprocess.run(["mdir", "-i", f"{disk_path}@@{offset}", "::/EFI"], env=mtools_env).returncode != 0:
                 subprocess.run(["mdir", "-i", f"{disk_path}@@{offset}", "::/"], env=mtools_env)
-            if not has_sudo:
-                click.echo("=== [inspect] LUKS2 / Btrfs (skipped: passwordless sudo not available) ===")
+            if not has_priv:
+                click.echo("=== [inspect] LUKS2 / Btrfs (skipped: non-interactive run0 not available) ===")
                 return
 
-        if not has_sudo:
-            raise RuntimeError("Passwordless sudo (sudo -n) is required for LUKS2/Btrfs inspection.")
+        if not has_priv:
+            raise RuntimeError("Non-interactive run0 (run0 -n) or root is required for LUKS2/Btrfs inspection.")
 
         loop_dev = subprocess.check_output(
-            ["sudo", "-n", "losetup", "--read-only", "--partscan", "--find", "--show", str(disk_path)],
+            run0_cmd(["losetup", "--read-only", "--partscan", "--find", "--show", str(disk_path)], non_interactive=True),
             text=True,
         ).strip()
         luks_part = _find_luks_partition(loop_dev, disk_path)
 
         if action == "luks-dump":
-            subprocess.run(["sudo", "-n", "cryptsetup", "luksDump", luks_part], check=True)
+            subprocess.run(run0_cmd(["cryptsetup", "luksDump", luks_part], non_interactive=True), check=True)
             return
         if action == "summary":
-            subprocess.run(["sudo", "-n", "cryptsetup", "luksDump", luks_part], check=True)
+            subprocess.run(run0_cmd(["cryptsetup", "luksDump", luks_part], non_interactive=True), check=True)
             if not pw:
                 click.echo("=== [inspect] Btrfs Subvolumes (skipped: no passphrase / LUKS_PASSPHRASE) ===")
                 return
@@ -287,7 +290,7 @@ def inspect_disk(
         if not pw:
             raise RuntimeError(f"Passphrase required for {action!r}.")
         subprocess.run(
-            ["sudo", "-n", "cryptsetup", "open", "--readonly", "--key-file=-", luks_part, mapper_name],
+            run0_cmd(["cryptsetup", "open", "--readonly", "--key-file=-", luks_part, mapper_name], non_interactive=True),
             input=pw,
             text=True,
             check=True,
@@ -298,9 +301,9 @@ def inspect_disk(
         _run_mounted_inspect_action(action, mnt_dir, req_path)
     finally:
         if mnt_dir:
-            subprocess.run(["sudo", "-n", "umount", mnt_dir], capture_output=True)
+            subprocess.run(run0_cmd(["umount", mnt_dir], non_interactive=True), capture_output=True)
             shutil.rmtree(mnt_dir, ignore_errors=True)
         if luks_opened:
-            subprocess.run(["sudo", "-n", "cryptsetup", "close", mapper_name], capture_output=True)
+            subprocess.run(run0_cmd(["cryptsetup", "close", mapper_name], non_interactive=True), capture_output=True)
         if loop_dev:
-            subprocess.run(["sudo", "-n", "losetup", "-d", loop_dev], capture_output=True)
+            subprocess.run(run0_cmd(["losetup", "-d", loop_dev], non_interactive=True), capture_output=True)

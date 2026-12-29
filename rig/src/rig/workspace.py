@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import subprocess
 import sys
 from pathlib import Path
 from typing import Any, Callable
@@ -15,7 +14,7 @@ from rig.artifacts.packages import PackagesArtifact
 from rig.artifacts.sandbox import SandboxArtifact
 from rig.config import RigConfig
 from rig.core.metadata import host_tools_info_path
-from rig.core.runner import is_non_interactive
+from rig.core.runner import is_non_interactive, validate_run0
 from rig.core.ui import StepRunner, render_build_plan, render_clean_plan
 from rig.planner import PackageGraph, PlanStep, compute_plan
 from rig.projects.registry import ProjectRegistry
@@ -243,12 +242,12 @@ class Workspace:
             if not click.confirm("Proceed with heavy rebuild step(s)?", default=False):
                 raise SystemExit(1)
 
-        needs_sudo = any(
+        needs_elevation = any(
             s.kind in ("package", "packages", "dependents", "package_group", "sandbox", "live_iso")
             for s in steps
         )
-        if needs_sudo and sys.stdin.isatty():
-            subprocess.run(["sudo", "-v"], check=True)
+        if needs_elevation and sys.stdin.isatty():
+            validate_run0()
 
         with StepRunner(
             title="Build",
@@ -369,7 +368,7 @@ class Workspace:
                 raise SystemExit(1)
 
         if target in ("sandbox", "packages", "all") and sys.stdin.isatty():
-            subprocess.run(["sudo", "-v"], check=True)
+            validate_run0()
 
         with StepRunner(
             title="Clean",

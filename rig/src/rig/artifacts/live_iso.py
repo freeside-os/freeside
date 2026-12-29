@@ -13,7 +13,7 @@ import click
 from rig.artifacts.base import Artifact, ensure_fstools_importable
 from rig.config import RigConfig
 from rig.core.locks import build_lock
-from rig.core.runner import chown_to_user
+from rig.core.runner import chown_to_user, run0_cmd
 from rig.utils.disk import (
     check_block_device_safe,
     ensure_file_disk,
@@ -119,7 +119,7 @@ class LiveIsoArtifact(Artifact):
             ]
             for grp in self.cfg.live.groups:
                 args.extend(["--groups", grp])
-            run_fstools_cmd(self.cfg, args, use_sudo=True, verbose=verbose)
+            run_fstools_cmd(self.cfg, args, elevate=True, verbose=verbose)
             chown_to_user(self.cfg.workspace_root / self.cfg.live.iso)
             chown_to_user(self.cfg.build_dir / "meta" / "live-info.toml")
 
@@ -171,7 +171,7 @@ class LiveIsoArtifact(Artifact):
             memory_override=memory_override,
         )
         if is_blk and not os.access(disk_path, os.R_OK | os.W_OK):
-            argv = ["sudo", *argv]
+            argv = run0_cmd(argv)
 
         mode_label = "Installed System" if installed else "Live ISO"
         click.echo(f"=== [live] Starting QEMU VM ({mode_label}) ===")

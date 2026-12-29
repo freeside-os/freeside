@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 from rig.config import RigConfig
-from rig.core.runner import run_cmd
+from rig.core.runner import run0_cmd, run_cmd
 
 
 def run_fstools_cmd(
     cfg: RigConfig,
     args: list[str],
     *,
-    use_sudo: bool = False,
+    elevate: bool = False,
     verbose: bool = True,
 ) -> None:
     fstools_bin = cfg.build_dir / "fstools"
@@ -19,8 +19,15 @@ def run_fstools_cmd(
     else:
         base = ["uv", "run", "--project", str(cfg.repo_dir("fstools")), "fstools", *args]
 
-    if use_sudo:
-        cmd = ["sudo", "env", "PEX_ROOT=/tmp/pex_build", "PEX_EMIT_WARNINGS=false", *base]
+    if elevate:
+        cmd = run0_cmd(
+            base,
+            env={
+                "PEX_ROOT": "/tmp/pex_build",
+                "PEX_EMIT_WARNINGS": "false",
+                **cfg.straylight_env_overrides(),
+            },
+        )
     else:
         cmd = base
     run_cmd(cmd, cwd=cfg.workspace_root, env=cfg.straylight_env(), verbose=verbose)

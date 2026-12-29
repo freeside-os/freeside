@@ -8,7 +8,7 @@ from typing import Any
 
 from rig.artifacts.base import Artifact, ensure_fstools_importable
 from rig.core.locks import build_lock
-from rig.core.runner import run_cmd
+from rig.core.runner import run0_cmd, run_cmd
 
 
 class PackagesArtifact(Artifact):
@@ -47,9 +47,10 @@ class PackagesArtifact(Artifact):
             raise ValueError("Specify pkg, group, dependents_of, or stale=True.")
 
         straylight_bin = self.cfg.build_dir / "straylight"
-        cmd = ["sudo", "-E", str(straylight_bin), "pkg", "build", *args]
+        base_cmd = [str(straylight_bin), "pkg", "build", *args]
         if keep_sandbox:
-            cmd.append("--keep-sandbox")
+            base_cmd.append("--keep-sandbox")
+        cmd = run0_cmd(base_cmd, env=self.cfg.straylight_env_overrides())
 
         with build_lock(self.cfg.build_dir, "pkg"):
             run_cmd(
@@ -78,7 +79,7 @@ class PackagesArtifact(Artifact):
         targets = self.old_tarballs() if paths is None else paths
         if not targets:
             return
-        subprocess.run(["sudo", "rm", "-f", *(str(p) for p in targets)], check=True)
+        subprocess.run(run0_cmd(["rm", "-f", *(str(p) for p in targets)]), check=True)
 
     def clean_paths(self) -> list[Path]:
         candidates = (
@@ -88,7 +89,7 @@ class PackagesArtifact(Artifact):
         return [p for p in candidates if p.exists()]
 
     def clean(self) -> None:
-        subprocess.run(["sudo", "rm", "-rf", str(self.cfg.output_dir)], check=False)
+        subprocess.run(run0_cmd(["rm", "-rf", str(self.cfg.output_dir)]), check=False)
         meta = self.cfg.build_dir / "meta" / "packages-info.toml"
         if meta.exists():
             meta.unlink()

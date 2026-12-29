@@ -103,11 +103,16 @@ class RigConfig:
     def repo_dir(self, name: str) -> Path:
         return self.workspace_root / self.repos[name].path
 
+    def straylight_env_overrides(self) -> dict[str, str]:
+        return {
+            "STRAYLIGHT_PACKAGES_ROOT": str(self.packages_dir),
+            "STRAYLIGHT_BUILDER_ROOT": str(self.build_dir),
+            "STRAYLIGHT_BUILDER_OUTPUT_ROOT": str(self.output_dir),
+        }
+
     def straylight_env(self) -> dict[str, str]:
         env = os.environ.copy()
-        env["STRAYLIGHT_PACKAGES_ROOT"] = str(self.packages_dir)
-        env["STRAYLIGHT_BUILDER_ROOT"] = str(self.build_dir)
-        env["STRAYLIGHT_BUILDER_OUTPUT_ROOT"] = str(self.output_dir)
+        env.update(self.straylight_env_overrides())
         return env
 
 

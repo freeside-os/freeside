@@ -94,11 +94,38 @@ def build_progress(name: str, *, verbose: bool = False) -> Iterator[None]:
     click.secho(f"✓ Built {name} ({elapsed:.1f}s)", fg="green")
 
 
+def run0_cmd(
+    cmd: list[str],
+    *,
+    env: dict[str, str] | None = None,
+    non_interactive: bool = False,
+) -> list[str]:
+    """Wrap *cmd* with `run0` unless already running as root."""
+    if os.geteuid() == 0:
+        if env:
+            return ["env", *(f"{k}={v}" for k, v in env.items()), *cmd]
+        return list(cmd)
+    prefix = ["run0"]
+    if non_interactive:
+        prefix.append("--non-interactive")
+    if env:
+        for k, v in env.items():
+            prefix.append(f"--setenv={k}={v}")
+    return [*prefix, "--", *cmd]
+
+
+def validate_run0() -> None:
+    """Pre-authenticate polkit via `run0 -v` when not already running as root."""
+    if os.geteuid() == 0:
+        return
+    subprocess.run(["run0", "-v"], check=True)
+
+
 def ensure_dir_writable(path: Path) -> None:
     path.mkdir(parents=True, exist_ok=True)
     if not os.access(path, os.W_OK):
         uid, gid = os.getuid(), os.getgid()
-        subprocess.run(["sudo", "chown", f"{uid}:{gid}", str(path)], check=False)
+        subprocess.run(run0_cmd(["chown", f"{uid}:{gid}", str(path)]), check=False)
 
 
 def chown_to_user(path: Path) -> None:
@@ -106,7 +133,7 @@ def chown_to_user(path: Path) -> None:
         return
     uid, gid = os.getuid(), os.getgid()
     subprocess.run(
-        ["sudo", "chown", f"{uid}:{gid}", str(path)],
+        run0_cmd(["chown", f"{uid}:{gid}", str(path)]),
         stderr=subprocess.DEVNULL,
         check=False,
     )

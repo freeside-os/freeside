@@ -445,12 +445,12 @@ def test_clean_packages_old_dry_run_and_validation(tmp_path: Path, monkeypatch):
     assert "fish-4.10.0-1.tar.gz" not in res_dry.output
     assert cur_tb.exists() and old_tb.exists() and orphan_tb.exists()
 
-    # --yes deletes only the old/orphaned tarballs via sudo rm -f
+    # --yes deletes only the old/orphaned tarballs via run0 -- rm -f
     removed: list[str] = []
 
     def fake_run(cmd, *args, **kwargs):
-        if cmd[:3] == ["sudo", "rm", "-f"]:
-            for item in cmd[3:]:
+        if cmd[:4] == ["run0", "--", "rm", "-f"]:
+            for item in cmd[4:]:
                 removed.append(item)
                 Path(item).unlink(missing_ok=True)
         return sp.CompletedProcess(cmd, 0)

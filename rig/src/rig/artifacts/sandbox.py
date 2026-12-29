@@ -10,6 +10,7 @@ import click
 
 from rig.artifacts.base import Artifact, ensure_fstools_importable
 from rig.core.locks import build_lock
+from rig.core.runner import run0_cmd
 from rig.utils.pkg import run_fstools_cmd
 
 
@@ -39,7 +40,7 @@ class SandboxArtifact(Artifact):
         return [p for p in candidates if p.exists()]
 
     def clean(self) -> None:
-        subprocess.run(["sudo", "rm", "-rf", str(self.cfg.build_dir / "sandbox")], check=False)
+        subprocess.run(run0_cmd(["rm", "-rf", str(self.cfg.build_dir / "sandbox")]), check=False)
         for f in (
             self.cfg.build_dir / "sandbox-root.tgz",
             self.cfg.build_dir / "meta" / "sandbox-info.toml",
@@ -53,8 +54,8 @@ class SandboxArtifact(Artifact):
             raise click.ClickException("build/sandbox does not exist. Run 'rig build sandbox' first.")
         for sub in ("meta", "logs", "workspace", "packages"):
             (self.cfg.build_dir / sub).mkdir(parents=True, exist_ok=True)
-        cmd = [
-            "sudo", "systemd-nspawn", "-D", str(sandbox_dir),
+        cmd = run0_cmd([
+            "systemd-nspawn", "-D", str(sandbox_dir),
             "--bind-ro", f"{self.cfg.packages_dir}:/workspace/packages",
             "--bind", f"{self.cfg.build_dir / 'meta'}:/workspace/build/meta",
             "--bind", f"{self.cfg.build_dir / 'logs'}:/workspace/build/logs",
@@ -66,6 +67,6 @@ class SandboxArtifact(Artifact):
             "--setenv=STRAYLIGHT_BUILDER_OUTPUT_ROOT=/workspace/packages_output",
             "--setenv=PEX_EMIT_WARNINGS=false",
             "/bin/bash",
-        ]
+        ])
         subprocess.run(cmd, check=False)
-        subprocess.run(["sudo", "rm", "-rf", str(sandbox_dir)], check=False)
+        subprocess.run(run0_cmd(["rm", "-rf", str(sandbox_dir)]), check=False)
