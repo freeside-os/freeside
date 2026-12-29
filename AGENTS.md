@@ -56,7 +56,7 @@ freeside/                        # Local Workspace Root (git@github.com:freeside
 1. **Check Workspace Freshness:** `rig status` (Shows host tools, packages, sandbox, and Live ISO freshness).
 2. **Build Host Tools:** `rig build tools` (or `rig build straylight`, `rig build fstools`, `rig build installer`).
 3. **Bootstrap Sandbox:** `rig build sandbox` (Rebuilds stale `base`/`builder` packages if needed and assembles `build/sandbox-root.tgz`).
-4. **Build Package:** `rig build --pkg <package-name>` (or `rig build --pkg-group <group>`).
+4. **Build Package:** `rig build --pkg <package-name>` (or `rig build --group <group>`).
    *Reference:* See [Live Image Build Guide](docs/guides/live_image_build.md) and [rig Specification](docs/specifications/rig.md).
 
 ### 4.3 Package Recipe Standards & Wintermute Agent

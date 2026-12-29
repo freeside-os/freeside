@@ -348,7 +348,7 @@ def test_workspace_exclude_groups_skips_in_all_plan(tmp_path: Path):
     steps = compute_plan("all", "all", cfg=cfg, status=status, graph=graph, explicit=True, skip_live_iso=True)
     assert steps == []
 
-    # Explicit --pkg-group still builds an excluded group.
+    # Explicit --group still builds an excluded group.
     explicit_grp = compute_plan("group", "system", cfg=cfg, status=status, graph=graph, explicit=True)
     assert [(s.kind, s.target) for s in explicit_grp] == [("package_group", "system")]
 

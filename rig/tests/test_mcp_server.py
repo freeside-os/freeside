@@ -104,7 +104,7 @@ def test_build_cli_argv_with_worktree_hooks(tmp_path: Path):
         rig_exe="/usr/bin/rig",
     )
     assert "--yes" in argv_grp
-    assert argv_grp[-2:] == ["--pkg-group", "base"]
+    assert argv_grp[-2:] == ["--group", "base"]
 
     argv_pkg, _, _ = build_cli_argv(
         build_tool,

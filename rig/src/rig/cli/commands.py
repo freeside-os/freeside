@@ -203,7 +203,7 @@ def register_commands(main: click.Group) -> None:
     @main.command(name="build")
     @click.argument("target", required=False, default=None)
     @click.option("--pkg", "pkg_name", default=None, help="Build a specific OS package inside the sandbox.")
-    @click.option("--pkg-group", "pkg_group", default=None, help="Build all OS packages in a group.")
+    @click.option("--group", "pkg_group", default=None, help="Build all OS packages in a group.")
     @click.option("--dependents", default=None, help="Build all OS packages depending on PKG.")
     @click.option("--outdated", is_flag=True, help="Rebuild all stale/missing packages (respecting excluded groups).")
     @click.option("--keep-sandbox", is_flag=True, help="Keep sandbox directory after package build.")
@@ -238,7 +238,7 @@ def register_commands(main: click.Group) -> None:
         dry_run: bool,
         verbose: bool,
     ) -> None:
-        """Build any target: all, tools, sandbox, live-iso, <tool>, --pkg <name>, --pkg-group <group>, or --outdated."""
+        """Build any target: all, tools, sandbox, live-iso, <tool>, --pkg <name>, --group <group>, or --outdated."""
         cli = cli_ctx(ctx)
         ws = require_workspace(ctx)
         kind, _ = ws.resolve_build_target(

@@ -90,9 +90,9 @@ class Workspace:
     ) -> tuple[str, str]:
         pkg_flags = sum(bool(x) for x in (pkg, pkg_group, dependents, outdated))
         if pkg_flags > 1:
-            raise ValueError("Specify at most one of --pkg, --pkg-group, --dependents, or --outdated.")
+            raise ValueError("Specify at most one of --pkg, --group, --dependents, or --outdated.")
         if pkg_flags and target is not None:
-            raise ValueError("Cannot combine a positional target with --pkg, --pkg-group, --dependents, or --outdated.")
+            raise ValueError("Cannot combine a positional target with --pkg, --group, --dependents, or --outdated.")
         if pkg:
             return ("pkg", pkg)
         if pkg_group:
@@ -114,7 +114,7 @@ class Workspace:
 
         raise ValueError(
             f"Unknown build target {raw!r}. Expected: all, tools, sandbox, live-iso, "
-            f"a host tool ({', '.join(buildable_names)}), or --pkg / --pkg-group / --dependents / --outdated."
+            f"a host tool ({', '.join(buildable_names)}), or --pkg / --group / --dependents / --outdated."
         )
 
     def _load_package_groups(self) -> dict[str, str]:
@@ -181,7 +181,7 @@ class Workspace:
         if step.kind == "dependents":
             return f"rig build --dependents {step.target}"
         if step.kind == "package_group":
-            return f"rig build --pkg-group {step.target}"
+            return f"rig build --group {step.target}"
         if step.kind == "sandbox":
             return "rig build sandbox"
         return "rig build live-iso"
