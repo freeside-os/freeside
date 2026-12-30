@@ -144,10 +144,12 @@ def _propagate_dirty(
     on_disk_missing = set(pkg_status.get("missing", []))
     stale_pkgs = on_disk_stale | on_disk_missing | synced_pkgs
 
+    sandbox_fetch_missing = cfg.sandbox.mode == "packages" and cfg.sandbox.fetch_missing
+    sandbox_stale_pool = (on_disk_stale | synced_pkgs) if sandbox_fetch_missing else stale_pkgs
     sandbox_input_groups = {
         grp: bad
         for grp in SANDBOX_GROUPS
-        if (bad := graph.in_group(grp, stale_pkgs))
+        if (bad := graph.in_group(grp, sandbox_stale_pool))
     }
     sandbox_synced = sorted(p for p in synced_pkgs if graph.groups.get(p) in SANDBOX_GROUPS)
     sandbox_state = sandbox_status.get("state", "UP-TO-DATE")
@@ -235,8 +237,13 @@ def compute_plan(
         steps: list[PlanStep] = list(dirty.host_steps)
         for grp, bad in dirty.sandbox_input_groups.items():
             steps.append(_group_step(grp, bad))
-        if dirty.sandbox_dirty or force:
-            reason = "forced rebuild" if (force and not dirty.sandbox_dirty) else dirty.sandbox_reason
+        tarball_missing = cfg.sandbox.mode == "packages" and not (cfg.build_dir / "sandbox-root.tgz").is_file()
+        if dirty.sandbox_dirty or force or tarball_missing:
+            reason = (
+                "forced rebuild"
+                if (force and not dirty.sandbox_dirty)
+                else ("sandbox-root.tgz does not exist" if tarball_missing else dirty.sandbox_reason)
+            )
             steps.append(
                 PlanStep(
                     kind="sandbox",
@@ -247,12 +254,14 @@ def compute_plan(
             )
         return _dedupe_steps(steps)
 
+    packages_mode = cfg.sandbox.mode == "packages"
+
     if kind in ("pkg", "group", "dependents", "outdated"):
         dirty = _propagate_dirty(
             cfg, status, graph, PKG_HOST_TOOLS, expand_reverse_deps=expand_reverse_deps
         )
         steps = list(dirty.host_steps)
-        sandbox_missing = status.get("sandbox", {}).get("state") == "MISSING"
+        sandbox_missing = (not packages_mode) and status.get("sandbox", {}).get("state") == "MISSING"
 
         if kind == "outdated":
             excluded = cfg.effective_exclude_groups(skip_live_iso=skip_live_iso)
@@ -289,7 +298,7 @@ def compute_plan(
                 else:
                     steps.extend(sandbox_steps_list)
                     steps.extend(other_steps_list)
-                    if dirty.sandbox_dirty and not skip_sandbox_rebuild:
+                    if not packages_mode and dirty.sandbox_dirty and not skip_sandbox_rebuild:
                         steps.append(
                             PlanStep(
                                 kind="sandbox",
@@ -298,7 +307,7 @@ def compute_plan(
                                 requires_confirm=True,
                             )
                         )
-            elif dirty.sandbox_dirty and not skip_sandbox_rebuild:
+            elif not packages_mode and dirty.sandbox_dirty and not skip_sandbox_rebuild:
                 steps.append(
                     PlanStep(
                         kind="sandbox",
@@ -349,7 +358,7 @@ def compute_plan(
                     requires_confirm=not explicit,
                 )
             )
-            if not sandbox_missing and dirty.sandbox_dirty and not skip_sandbox_rebuild:
+            if not packages_mode and not sandbox_missing and dirty.sandbox_dirty and not skip_sandbox_rebuild:
                 steps.append(
                     PlanStep(
                         kind="sandbox",
@@ -363,14 +372,15 @@ def compute_plan(
         if dirty.sandbox_dirty and not skip_sandbox_rebuild:
             for grp, bad in dirty.sandbox_input_groups.items():
                 steps.append(_group_step(grp, bad))
-            steps.append(
-                PlanStep(
-                    kind="sandbox",
-                    target="sandbox-root.tgz",
-                    reason=dirty.sandbox_reason,
-                    requires_confirm=True,
+            if not packages_mode:
+                steps.append(
+                    PlanStep(
+                        kind="sandbox",
+                        target="sandbox-root.tgz",
+                        reason=dirty.sandbox_reason,
+                        requires_confirm=True,
+                    )
                 )
-            )
 
         if kind == "pkg":
             steps.append(
@@ -423,14 +433,15 @@ def compute_plan(
                 continue
             planned_groups.add(grp)
             steps.append(_group_step(grp, bad))
-        steps.append(
-            PlanStep(
-                kind="sandbox",
-                target="sandbox-root.tgz",
-                reason=dirty.sandbox_reason,
-                requires_confirm=True,
+        if not packages_mode:
+            steps.append(
+                PlanStep(
+                    kind="sandbox",
+                    target="sandbox-root.tgz",
+                    reason=dirty.sandbox_reason,
+                    requires_confirm=True,
+                )
             )
-        )
 
     if need_live:
         planned_live_groups = False

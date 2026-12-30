@@ -47,7 +47,32 @@ class PackagesArtifact(Artifact):
             raise ValueError("Specify pkg, group, dependents_of, or stale=True.")
 
         straylight_bin = self.cfg.build_dir / "straylight"
-        base_cmd = [str(straylight_bin), "pkg", "build", *args]
+        sb = self.cfg.sandbox
+        base_cmd = [
+            str(straylight_bin),
+            "pkg",
+            "build",
+            *args,
+            "--sandbox-mode",
+            sb.mode,
+            f"--fetch-missing={'true' if sb.fetch_missing else 'false'}",
+        ]
+        if sb.mode == "packages" and sb.fetch_missing:
+            base_cmd.extend(["--cache-dir", str(self.cfg.sandbox_cache_dir)])
+            if sb.repo_url:
+                base_cmd.extend(["--repo-url", sb.repo_url])
+            if sb.branch:
+                base_cmd.extend(["--branch", sb.branch])
+            if sb.public_key:
+                base_cmd.extend(["--public-key", sb.public_key])
+            if sb.keys_dir:
+                kd = Path(sb.keys_dir)
+                resolved_kd = kd if kd.is_absolute() else self.cfg.workspace_root / kd
+                base_cmd.extend(["--keys-dir", str(resolved_kd)])
+            if sb.allow_unsigned:
+                base_cmd.append("--allow-unsigned=true")
+            if sb.allow_insecure_http:
+                base_cmd.append("--allow-insecure-http=true")
         if keep_sandbox:
             base_cmd.append("--keep-sandbox")
         cmd = run0_cmd(base_cmd, env=self.cfg.straylight_env_overrides())

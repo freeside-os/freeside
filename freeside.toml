@@ -7,6 +7,10 @@ build_dir = "build"
 packages_dir = "packages"
 output_dir = "build/packages"
 
+[sandbox]
+mode = "tarball"
+fetch_missing = false
+
 [repos.straylight]
 kind = "rust"
 binaries = ["straylight", "straylightd", "straylight-registry"]

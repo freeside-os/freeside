@@ -55,6 +55,22 @@ class QemuConfig:
     network: QemuNetworkConfig = field(default_factory=QemuNetworkConfig)
 
 
+VALID_SANDBOX_MODES: tuple[str, ...] = ("tarball", "packages")
+
+
+@dataclass(frozen=True)
+class SandboxConfig:
+    mode: str = "tarball"  # "tarball" | "packages"
+    fetch_missing: bool = False
+    repo_url: str = ""
+    branch: str = "main"
+    cache_dir: str = "build/cache/packages"
+    public_key: str = ""
+    keys_dir: str = ""
+    allow_unsigned: bool = False
+    allow_insecure_http: bool = False
+
+
 @dataclass(frozen=True)
 class LiveConfig:
     iso: str = "build/freeside-live.iso"
@@ -71,6 +87,7 @@ class RigConfig:
     workspace: WorkspaceConfig
     repos: dict[str, RepoConfig]
     live: LiveConfig
+    sandbox: SandboxConfig = field(default_factory=SandboxConfig)
     explicit_workspace: bool = False
 
     def _allow_build_env_override(self, env_path: Path) -> bool:
@@ -101,6 +118,11 @@ class RigConfig:
         if env and self._allow_build_env_override(Path(env)):
             return Path(env)
         return self.workspace_root / self.workspace.output_dir
+
+    @property
+    def sandbox_cache_dir(self) -> Path:
+        p = Path(self.sandbox.cache_dir)
+        return p if p.is_absolute() else self.workspace_root / p
 
     def repo_dir(self, name: str) -> Path:
         return self.workspace_root / self.repos[name].path
@@ -177,6 +199,26 @@ def _parse_repo(name: str, raw: dict[str, Any]) -> RepoConfig:
     )
 
 
+def _parse_sandbox_config(sandbox_raw: dict[str, Any]) -> SandboxConfig:
+    mode = str(sandbox_raw.get("mode", "tarball")).strip().lower()
+    if mode not in VALID_SANDBOX_MODES:
+        raise ValueError(
+            f"Invalid [sandbox].mode {mode!r}: expected one of {', '.join(VALID_SANDBOX_MODES)}"
+        )
+    return SandboxConfig(
+        mode=mode,
+        fetch_missing=bool(sandbox_raw.get("fetch_missing", False)),
+        repo_url=str(sandbox_raw.get("repo_url", "")).strip(),
+        branch=str(sandbox_raw.get("branch", "main")).strip() or "main",
+        cache_dir=str(sandbox_raw.get("cache_dir", "build/cache/packages")).strip()
+        or "build/cache/packages",
+        public_key=str(sandbox_raw.get("public_key", "")).strip(),
+        keys_dir=str(sandbox_raw.get("keys_dir", "")).strip(),
+        allow_unsigned=bool(sandbox_raw.get("allow_unsigned", False)),
+        allow_insecure_http=bool(sandbox_raw.get("allow_insecure_http", False)),
+    )
+
+
 def _parse_live_config(live_raw: dict[str, Any]) -> LiveConfig:
     qemu_raw = live_raw.get("qemu", {})
     net_raw = qemu_raw.get("network", {})
@@ -238,12 +280,14 @@ def load_config(
     )
     repos = {name: _parse_repo(name, raw) for name, raw in data.get("repos", {}).items()}
     live = _parse_live_config(data.get("live", {}))
+    sandbox = _parse_sandbox_config(data.get("sandbox", {}))
 
     return RigConfig(
         workspace_root=root,
         workspace=ws,
         repos=repos,
         live=live,
+        sandbox=sandbox,
         explicit_workspace=explicit_workspace,
     )
 
